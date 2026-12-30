@@ -455,6 +455,21 @@ function closeDetail() {
   if (detailUrl) { URL.revokeObjectURL(detailUrl); detailUrl = null; }
 }
 
+/* ---------- Chiusura toccando fuori dalla finestra ---------- */
+function closeOnBackdrop(dialog, onClose) {
+  let downOutside = false;
+  const outside = (e) => {
+    const r = dialog.getBoundingClientRect();
+    return e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom;
+  };
+  // conta solo se il tocco inizia e finisce fuori (non se si trascina da un campo verso lo sfondo)
+  dialog.addEventListener('pointerdown', (e) => { downOutside = e.target === dialog && outside(e); });
+  dialog.addEventListener('click', (e) => {
+    if (downOutside && e.target === dialog && outside(e)) onClose();
+    downOutside = false;
+  });
+}
+
 /* ---------- Messaggio breve ---------- */
 let toastTimer;
 function toast(msg) {
@@ -594,10 +609,14 @@ async function init() {
   ['#q', '#f-country', '#f-denom', '#f-type'].forEach((s) => $(s).addEventListener('input', renderList));
   $('#fab').addEventListener('click', () => openForm(null));
   $('#form').addEventListener('submit', saveForm);
-  $('#btn-cancel').addEventListener('click', () => {
+  const cancelForm = () => {
     dlg.close();
     if (editing) openDetail(coins.find((c) => c.id === editing.id) || editing);
-  });
+  };
+  $('#btn-cancel').addEventListener('click', cancelForm);
+  closeOnBackdrop(dlg, cancelForm);
+  closeOnBackdrop(detail, closeDetail);
+  closeOnBackdrop(cropDlg, () => cropDlg.close());
   $('#detail-close').addEventListener('click', closeDetail);
   detail.addEventListener('close', () => { if (detailUrl) { URL.revokeObjectURL(detailUrl); detailUrl = null; } });
   $('#detail-edit').addEventListener('click', () => {

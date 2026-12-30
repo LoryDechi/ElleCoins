@@ -1,4 +1,4 @@
-const VERSION = 'v10';
+const VERSION = 'v14';
 const CORE = `core-${VERSION}`;
 const RUNTIME = `runtime-${VERSION}`;
 const ASSETS = ['./', 'index.html', 'styles.css', 'app.js', 'manifest.webmanifest', 'logo.svg', 'fonts/bodoni-moda.woff2', 'icon-192.png', 'icon-512.png'];
