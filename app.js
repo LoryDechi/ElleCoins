@@ -37,6 +37,7 @@ function run(mode, fn) {
   });
 }
 const dbAll = () => run('readonly', (s) => s.getAll());
+const dbGet = (id) => run('readonly', (s) => s.get(id));
 const dbPut = (c) => run('readwrite', (s) => s.put(c));
 const dbDelete = (id) => run('readwrite', (s) => s.delete(id));
 
@@ -51,6 +52,122 @@ async function resizeImage(file, max = 800) {
   bmp.close();
   return new Promise((r) => c.toBlob(r, 'image/jpeg', 0.85));
 }
+
+/* ---------- Centratura foto nel cerchio ---------- */
+const CROP_V = 640;   // lato dell'area di lavoro (px canvas)
+const CROP_D = 540;   // diametro del cerchio (px canvas)
+const cropDlg = $('#cropper');
+const cropCv = $('#crop-canvas');
+const cropCtx = cropCv.getContext('2d');
+let cropState = null;
+let cropResolve = null;
+let cropResult = null;
+
+function cropPhoto(blob) {
+  return createImageBitmap(blob).then((bmp) => {
+    cropState = { bmp, base: CROP_D / Math.min(bmp.width, bmp.height), z: 1, x: CROP_V / 2, y: CROP_V / 2 };
+    cropResult = null;
+    $('#crop-zoom').value = 1;
+    drawCrop();
+    return new Promise((resolve) => { cropResolve = resolve; cropDlg.showModal(); });
+  });
+}
+
+function drawCrop() {
+  if (!cropState) return;
+  const { bmp, base, z, x, y } = cropState;
+  const s = base * z;
+  cropCtx.fillStyle = '#e8ebf0';
+  cropCtx.fillRect(0, 0, CROP_V, CROP_V);
+  cropCtx.drawImage(bmp, x - (bmp.width * s) / 2, y - (bmp.height * s) / 2, bmp.width * s, bmp.height * s);
+  // zona fuori dal cerchio oscurata
+  cropCtx.fillStyle = 'rgba(0,0,0,.55)';
+  cropCtx.beginPath();
+  cropCtx.rect(0, 0, CROP_V, CROP_V);
+  cropCtx.arc(CROP_V / 2, CROP_V / 2, CROP_D / 2, 0, Math.PI * 2, true);
+  cropCtx.fill('evenodd');
+  cropCtx.strokeStyle = '#c9a227';
+  cropCtx.lineWidth = 4;
+  cropCtx.beginPath();
+  cropCtx.arc(CROP_V / 2, CROP_V / 2, CROP_D / 2, 0, Math.PI * 2);
+  cropCtx.stroke();
+}
+
+function renderCrop() {
+  const OUT = 800;
+  const k = OUT / CROP_D;
+  const { bmp, base, z, x, y } = cropState;
+  const s = base * z;
+  const origin = (CROP_V - CROP_D) / 2;
+  const c = document.createElement('canvas');
+  c.width = c.height = OUT;
+  const ctx = c.getContext('2d');
+  ctx.fillStyle = '#e8ebf0';
+  ctx.fillRect(0, 0, OUT, OUT);
+  ctx.drawImage(bmp, (x - (bmp.width * s) / 2 - origin) * k, (y - (bmp.height * s) / 2 - origin) * k, bmp.width * s * k, bmp.height * s * k);
+  return new Promise((r) => c.toBlob(r, 'image/jpeg', 0.88));
+}
+
+function setCropZoom(z) {
+  if (!cropState) return;
+  const nz = Math.min(4, Math.max(0.6, z));
+  const ratio = nz / cropState.z;
+  // lo zoom avviene attorno al centro del cerchio
+  cropState.x = CROP_V / 2 + (cropState.x - CROP_V / 2) * ratio;
+  cropState.y = CROP_V / 2 + (cropState.y - CROP_V / 2) * ratio;
+  cropState.z = nz;
+  $('#crop-zoom').value = nz;
+  drawCrop();
+}
+
+const cropPtrs = new Map();
+let cropLastDist = 0;
+const pinchDist = () => {
+  const [a, b] = [...cropPtrs.values()];
+  return Math.hypot(a[0] - b[0], a[1] - b[1]);
+};
+cropCv.addEventListener('pointerdown', (e) => {
+  cropCv.setPointerCapture(e.pointerId);
+  cropPtrs.set(e.pointerId, [e.clientX, e.clientY]);
+  cropLastDist = cropPtrs.size === 2 ? pinchDist() : 0;
+});
+cropCv.addEventListener('pointermove', (e) => {
+  if (!cropState || !cropPtrs.has(e.pointerId)) return;
+  const prev = cropPtrs.get(e.pointerId);
+  const k = CROP_V / cropCv.getBoundingClientRect().width;
+  cropPtrs.set(e.pointerId, [e.clientX, e.clientY]);
+  if (cropPtrs.size === 1) {
+    cropState.x += (e.clientX - prev[0]) * k;
+    cropState.y += (e.clientY - prev[1]) * k;
+    drawCrop();
+  } else if (cropPtrs.size === 2) {
+    const d = pinchDist();
+    if (cropLastDist) setCropZoom(cropState.z * (d / cropLastDist));
+    cropLastDist = d;
+  }
+});
+['pointerup', 'pointercancel'].forEach((ev) => cropCv.addEventListener(ev, (e) => {
+  cropPtrs.delete(e.pointerId);
+  cropLastDist = 0;
+}));
+cropCv.addEventListener('wheel', (e) => {
+  e.preventDefault();
+  if (cropState) setCropZoom(cropState.z * (e.deltaY < 0 ? 1.08 : 0.92));
+}, { passive: false });
+$('#crop-zoom').addEventListener('input', (e) => setCropZoom(Number(e.target.value)));
+$('#crop-ok').addEventListener('click', async () => {
+  if (cropState) cropResult = await renderCrop();
+  cropDlg.close();
+});
+$('#crop-cancel').addEventListener('click', () => cropDlg.close());
+cropDlg.addEventListener('close', () => {
+  if (cropState) cropState.bmp.close();
+  cropState = null;
+  cropPtrs.clear();
+  const resolve = cropResolve;
+  cropResolve = null;
+  if (resolve) resolve(cropResult);
+});
 
 /* ---------- Impronte immagine (MobileNet, in locale) ---------- */
 let modelPromise = null;
@@ -106,17 +223,31 @@ function thumbStyle(blob) {
   return `background-image:url('${u}')`;
 }
 
-function coinCard(c, extra = '') {
+/** Moneta nel suo incavo. opts: i (ordine di comparsa), pct (somiglianza 0-100), country (mostra il paese) */
+function coinSlot(c, opts = {}) {
   const li = document.createElement('li');
-  li.className = 'card';
+  li.className = 'slot';
+  li.style.setProperty('--i', Math.min(opts.i || 0, 14));
+  li.tabIndex = 0;
+  li.setAttribute('role', 'button');
+  li.setAttribute('aria-label', `${c.country} ${c.denomination} ${c.year || ''}`.trim());
+  const meter = opts.pct !== undefined;
+  const face = c.photoFront
+    ? `<div class="face" style="${thumbStyle(c.photoFront)}"></div>`
+    : `<div class="face blank">${esc(c.denomination)}</div>`;
   li.innerHTML = `
-    <div class="thumb" style="${thumbStyle(c.photoFront)}"></div>
-    <div class="info">
-      <div class="title">${esc(c.country)} · ${esc(c.denomination)}${c.year ? ' · ' + esc(c.year) : ''}</div>
-      <div class="sub">${esc(c.event || c.type)}</div>
+    <div class="pocket">
+      <div class="coin${meter ? ' meter' : ''}"${meter ? ` style="--p:${opts.pct}"` : ''}>${face}</div>
+      ${c.quantity > 1 ? `<span class="qty">×${c.quantity}</span>` : ''}
     </div>
-    ${extra}`;
-  li.addEventListener('click', () => openForm(c));
+    <div class="cap">
+      ${opts.country ? `<span class="cty">${esc(c.country)}</span>` : ''}
+      <span class="den">${esc(c.denomination)}</span>
+      <span class="yr">${esc(c.year || '—')}</span>
+    </div>
+    ${meter ? `<div class="pct">${opts.pct}%</div>` : ''}`;
+  li.addEventListener('click', () => openDetail(c));
+  li.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openDetail(c); } });
   return li;
 }
 
@@ -141,22 +272,51 @@ function renderList() {
     .filter((c) => !q || [c.country, c.denomination, c.year, c.type, c.event, c.notes, c.condition].join(' ').toLowerCase().includes(q))
     .sort((a, b) => a.country.localeCompare(b.country) || String(a.year).localeCompare(String(b.year)));
 
+  // griglia raggruppata per paese
   const list = $('#list');
   list.innerHTML = '';
-  rows.forEach((c) => list.appendChild(coinCard(c, c.quantity > 1 ? `<span class="badge">×${c.quantity}</span>` : '')));
-  $('#empty').hidden = coins.length > 0;
-  const pieces = rows.reduce((s, c) => s + (c.quantity || 1), 0);
-  $('#count').textContent = coins.length ? `${rows.length} schede · ${pieces} pezzi` : '';
+  const perCountry = {};
+  rows.forEach((c) => { perCountry[c.country] = (perCountry[c.country] || 0) + 1; });
+  let last = null;
+  rows.forEach((c, i) => {
+    if (c.country !== last) {
+      last = c.country;
+      const h = document.createElement('li');
+      h.className = 'section';
+      h.innerHTML = `<span class="country">${esc(c.country)}</span><span class="rule"></span><span class="n">${perCountry[c.country]}</span>`;
+      list.appendChild(h);
+    }
+    list.appendChild(coinSlot(c, { i }));
+  });
+
+  // riepilogo generale
+  const pieces = coins.reduce((s, c) => s + (c.quantity || 1), 0);
+  const stat = (n, label) => `<div class="stat"><b>${n}</b><span>${label}</span></div>`;
+  $('#summary').hidden = !coins.length;
+  $('#summary').innerHTML = stat(pieces, 'pezzi') + stat(new Set(coins.map((c) => c.country)).size, 'paesi') + stat(coins.length, 'schede');
+
+  // filtri attivi e stato vuoto
+  ['#f-country', '#f-denom', '#f-type'].forEach((s) => $(s).classList.toggle('on', !!$(s).value));
+  $('#count').textContent = rows.length !== coins.length ? `${rows.length} di ${coins.length} schede` : '';
+  $('#empty').hidden = rows.length > 0;
+  $('#empty-title').textContent = coins.length ? 'Nessun risultato' : 'Il medagliere è vuoto';
+  $('#empty-text').textContent = coins.length
+    ? 'Prova a cambiare ricerca o filtri.'
+    : 'Tocca il tasto in basso a destra per inserire la prima moneta.';
 }
 
 function renderInfo() {
   const byCountry = {};
   coins.forEach((c) => { byCountry[c.country] = (byCountry[c.country] || 0) + (c.quantity || 1); });
   const total = Object.values(byCountry).reduce((a, b) => a + b, 0);
-  $('#stats').innerHTML =
-    `<div class="stat-row"><strong>Totale pezzi</strong><strong>${total}</strong></div>` +
-    `<div class="stat-row"><span>Schede distinte</span><span>${coins.length}</span></div>` +
-    Object.entries(byCountry).sort().map(([k, v]) => `<div class="stat-row"><span>${esc(k)}</span><span>${v}</span></div>`).join('');
+  const max = Math.max(1, ...Object.values(byCountry));
+  const bars = Object.entries(byCountry)
+    .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+    .map(([k, v]) => `<div class="bar"><span class="k">${esc(k)}</span><span class="track"><i style="width:${Math.round((v / max) * 100)}%"></i></span><span class="v">${v}</span></div>`)
+    .join('');
+  $('#stats').innerHTML = coins.length
+    ? `<div class="bigstat"><b>${total}</b><span>pezzi<br>in ${coins.length} schede</span></div><div class="bars">${bars}</div>`
+    : '<p class="muted">Ancora nessuna moneta.</p>';
   $('#missing-count').textContent = coins.filter((c) => c.photoFront && !c.embedding).length;
 }
 
@@ -174,6 +334,8 @@ let newFront = null;     // nuova foto (lato nazionale)
 let prevUrls = [];
 
 function setPreview(img, blob) {
+  $('#btn-recenter').hidden = !blob;
+  $('#prev-coin').classList.toggle('blank', !blob);
   if (!blob) { img.removeAttribute('src'); return; }
   const u = URL.createObjectURL(blob);
   prevUrls.push(u);
@@ -200,6 +362,8 @@ function openForm(coin) {
   $('#btn-save').disabled = false;
   setPreview($('#prev-front'), coin?.photoFront);
   dlg.showModal();
+  // evita che il focus automatico sul primo campo apra subito i suggerimenti del paese
+  $('#dlg-title').focus();
 }
 
 async function saveForm(e) {
@@ -219,15 +383,12 @@ async function saveForm(e) {
     notes: $('#notes').value.trim(),
     updatedAt: Date.now(),
   };
-  if (newFront) { rec.photoFront = newFront; rec.embedding = null; }
+  if (newFront) { rec.photoFront = newFront; rec.embedding = null; rec.photoRev = Date.now(); }
 
-  if (rec.photoFront && !rec.embedding) {
-    status.textContent = 'Calcolo l\'impronta della foto…';
-    try { rec.embedding = await embed(rec.photoFront); }
-    catch (err) { console.warn(err); status.textContent = 'Impronta non calcolata (serve connessione la prima volta). Puoi farlo più tardi da Info.'; await new Promise((r) => setTimeout(r, 1500)); }
-  }
+  const isNew = !editing;
+  let id;
   try {
-    await dbPut(rec);
+    id = await dbPut(rec);
   } catch (err) {
     status.textContent = 'Errore nel salvataggio: ' + err.message;
     btn.disabled = false;
@@ -235,6 +396,73 @@ async function saveForm(e) {
   }
   dlg.close();
   await reload();
+  toast('Moneta salvata');
+  // l'impronta per la ricerca da foto si calcola in secondo piano, senza far attendere
+  if (rec.photoFront && !rec.embedding) embedLater(id, rec.photoRev);
+  if (!isNew) openDetail(coins.find((c) => c.id === id));
+}
+
+async function embedLater(id, rev) {
+  try {
+    const rec = await dbGet(id);
+    if (!rec || !rec.photoFront || rec.embedding) return;
+    const emb = await embed(rec.photoFront);
+    const latest = await dbGet(id);
+    if (latest && latest.photoRev === rev && !latest.embedding) {
+      latest.embedding = emb;
+      await dbPut(latest);
+    }
+    coins = await dbAll();
+    renderInfo();
+  } catch (err) {
+    console.warn('Impronta non calcolata:', err.message); // si può rifare da Info
+  }
+}
+
+/* ---------- Dettaglio (sola lettura) ---------- */
+const detail = $('#detail');
+let detailUrl = null;
+let detailCoin = null;
+
+function openDetail(coin) {
+  if (!coin) return;
+  detailCoin = coin;
+  if (detailUrl) URL.revokeObjectURL(detailUrl);
+  detailUrl = coin.photoFront ? URL.createObjectURL(coin.photoFront) : null;
+  const row = (label, value) => (value ? `<div class="dl-row"><span class="k">${label}</span><span class="lead"></span><span class="v">${esc(value)}</span></div>` : '');
+  const face = detailUrl
+    ? `<div class="face" style="background-image:url('${detailUrl}')"></div>`
+    : `<div class="face blank">${esc(coin.denomination)}</div>`;
+  $('#detail-body').innerHTML = `
+    <div class="hero"><div class="pocket"><div class="coin">${face}</div></div></div>
+    <div class="label">
+      <span class="eyebrow">${esc(coin.country)}</span>
+      <h2 class="detail-title">${esc(coin.denomination)}${coin.year ? `<small>${esc(coin.year)}</small>` : ''}</h2>
+      ${coin.event ? `<p class="event">${esc(coin.event)}</p>` : ''}
+      <div class="dl">
+        ${row('Tipo', coin.type)}
+        ${row('Condizione', coin.condition)}
+        ${row('Quantità', coin.quantity)}
+        ${row('Note', coin.notes)}
+      </div>
+    </div>`;
+  detail.showModal();
+  $('#detail-title-focus').focus();
+}
+
+function closeDetail() {
+  detail.close();
+  if (detailUrl) { URL.revokeObjectURL(detailUrl); detailUrl = null; }
+}
+
+/* ---------- Messaggio breve ---------- */
+let toastTimer;
+function toast(msg) {
+  const t = $('#toast');
+  t.textContent = msg;
+  t.hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { t.hidden = true; }, 2000);
 }
 
 async function deleteCoin() {
@@ -249,9 +477,10 @@ function bindPhoto(inputSel, imgSel, setter) {
     const f = e.target.files[0];
     e.target.value = '';
     if (!f) return;
-    const blob = await resizeImage(f);
-    setter(blob);
-    setPreview($(imgSel), blob);
+    const cropped = await cropPhoto(await resizeImage(f, 1200));
+    if (!cropped) return;
+    setter(cropped);
+    setPreview($(imgSel), cropped);
   });
 }
 
@@ -273,10 +502,11 @@ async function searchByPhoto(file) {
   urls.forEach(URL.revokeObjectURL);
   urls = [];
   try {
-    const blob = await resizeImage(file);
+    const blob = await cropPhoto(await resizeImage(file, 1200));
+    if (!blob) { status.textContent = ''; return; }
     const u = URL.createObjectURL(blob);
     urls.push(u);
-    $('#search-preview').innerHTML = `<img src="${u}" alt="Foto cercata">`;
+    $('#search-preview').innerHTML = `<div class="pocket xl"><div class="coin"><div class="face" style="background-image:url('${u}')"></div></div></div>`;
     status.textContent = 'Caricamento modello (la prima volta serve connessione)…';
     await loadModel();
     await ensureEmbeddings(status);
@@ -288,8 +518,8 @@ async function searchByPhoto(file) {
       .sort((a, b) => b.s - a.s)
       .slice(0, 5);
     if (!ranked.length) { status.textContent = 'Nessuna moneta con foto nella collezione.'; return; }
-    status.textContent = 'Le più simili nella tua collezione:';
-    ranked.forEach(({ c, s }) => results.appendChild(coinCard(c, `<span class="score">${Math.round(Math.max(0, s) * 100)}%</span>`)));
+    status.textContent = 'Le più simili nella tua collezione';
+    ranked.forEach(({ c, s }, i) => results.appendChild(coinSlot(c, { i, pct: Math.round(Math.max(0, s) * 100), country: true })));
   } catch (err) {
     console.error(err);
     status.textContent = 'Errore: ' + err.message;
@@ -364,15 +594,34 @@ async function init() {
   ['#q', '#f-country', '#f-denom', '#f-type'].forEach((s) => $(s).addEventListener('input', renderList));
   $('#fab').addEventListener('click', () => openForm(null));
   $('#form').addEventListener('submit', saveForm);
-  $('#btn-cancel').addEventListener('click', () => dlg.close());
+  $('#btn-cancel').addEventListener('click', () => {
+    dlg.close();
+    if (editing) openDetail(coins.find((c) => c.id === editing.id) || editing);
+  });
+  $('#detail-close').addEventListener('click', closeDetail);
+  detail.addEventListener('close', () => { if (detailUrl) { URL.revokeObjectURL(detailUrl); detailUrl = null; } });
+  $('#detail-edit').addEventListener('click', () => {
+    const fresh = coins.find((c) => c.id === detailCoin.id) || detailCoin;
+    closeDetail();
+    openForm(fresh);
+  });
   $('#btn-delete').addEventListener('click', deleteCoin);
   bindPhoto('#photo-front', '#prev-front', (b) => { newFront = b; });
+  bindPhoto('#photo-front-cam', '#prev-front', (b) => { newFront = b; });
+  $('#btn-recenter').addEventListener('click', async () => {
+    const src = newFront || editing?.photoFront;
+    if (!src) return;
+    const cropped = await cropPhoto(src);
+    if (!cropped) return;
+    newFront = cropped;
+    setPreview($('#prev-front'), cropped);
+  });
 
-  $('#search-photo').addEventListener('change', (e) => {
+  ['#search-photo', '#search-photo-cam'].forEach((sel) => $(sel).addEventListener('change', (e) => {
     const f = e.target.files[0];
     e.target.value = '';
     if (f) searchByPhoto(f);
-  });
+  }));
   $('#btn-export').addEventListener('click', exportBackup);
   $('#file-import').addEventListener('change', (e) => {
     const f = e.target.files[0];

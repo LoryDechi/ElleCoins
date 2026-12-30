@@ -1,7 +1,7 @@
-const VERSION = 'v4';
+const VERSION = 'v10';
 const CORE = `core-${VERSION}`;
 const RUNTIME = `runtime-${VERSION}`;
-const ASSETS = ['./', 'index.html', 'styles.css', 'app.js', 'manifest.webmanifest', 'logo.svg', 'icon-192.png', 'icon-512.png'];
+const ASSETS = ['./', 'index.html', 'styles.css', 'app.js', 'manifest.webmanifest', 'logo.svg', 'fonts/bodoni-moda.woff2', 'icon-192.png', 'icon-512.png'];
 
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(CORE).then((c) => c.addAll(ASSETS)).then(() => self.skipWaiting()));
