@@ -365,12 +365,73 @@ dialog .row > label { flex: 1; min-width: 0; }
 }
 #crop-zoom { width: 100%; accent-color: var(--brass-d); }
 
+/* ---------- Apertura ---------- */
+#splash {
+  position: fixed; inset: 0; z-index: 100; cursor: pointer;
+  display: flex; flex-direction: column; align-items: center; justify-content: center;
+  background: var(--felt) var(--noise);
+  transition: opacity .6s ease, transform .6s ease;
+}
+#splash.hide { opacity: 0; transform: scale(1.05); pointer-events: none; }
+#splash .stage {
+  position: relative; width: 156px; height: 156px; perspective: 700px;
+  display: grid; place-items: center;
+}
+#splash .coin3d {
+  position: relative; width: 156px; height: 156px; transform-style: preserve-3d;
+  animation: coin-in 1.25s cubic-bezier(.2, .75, .25, 1) both;
+}
+#splash .coin3d img { display: block; width: 100%; height: 100%; filter: drop-shadow(0 10px 18px rgba(0,0,0,.55)); }
+/* riflesso che attraversa la moneta quando si ferma */
+#splash .coin3d::after {
+  content: ''; position: absolute; inset: 3%; border-radius: 50%;
+  background: linear-gradient(115deg, transparent 38%, rgba(255,255,255,.7) 50%, transparent 62%) 0 0 / 260% 100% no-repeat;
+  background-position: 0 0; opacity: 0; animation: glint .8s 1s ease-out both;
+}
+#splash .shadow {
+  position: absolute; left: 50%; bottom: -16px; width: 100px; height: 14px; margin-left: -50px;
+  border-radius: 50%; background: radial-gradient(ellipse at center, rgba(0,0,0,.6), transparent 70%);
+  animation: shadow 1.25s ease-out both;
+}
+#splash .ring {
+  position: absolute; inset: 3%; border-radius: 50%; border: 2px solid var(--brass); opacity: 0;
+  animation: ripple 1.3s 1s ease-out forwards;
+}
+#splash .ring.r2 { animation-delay: 1.2s; }
+#splash .wm {
+  display: flex; margin-top: 38px; font-family: var(--display); font-weight: 700;
+  font-size: 2.6rem; line-height: 1; color: var(--cream);
+}
+#splash .wm span {
+  display: inline-block; opacity: 0; transform: translateY(16px) scale(.9);
+  animation: rise .55s cubic-bezier(.2, .8, .2, 1) forwards;
+  animation-delay: calc(.8s + var(--k) * 55ms);
+}
+#splash .tag {
+  margin-top: 14px; font-size: .7rem; font-weight: 600; text-transform: uppercase;
+  letter-spacing: .5em; color: var(--brass); opacity: 0;
+  animation: tag .9s 1.25s ease-out forwards;
+}
+@keyframes coin-in {
+  0% { opacity: 0; transform: translateY(-46px) rotateY(0) scale(.6); }
+  18% { opacity: 1; }
+  100% { opacity: 1; transform: translateY(0) rotateY(1080deg) scale(1); }
+}
+@keyframes glint { 0% { opacity: 1; background-position: 0 0; } 100% { opacity: 1; background-position: 100% 0; } }
+@keyframes shadow { from { opacity: 0; transform: scaleX(.3); } to { opacity: 1; transform: scaleX(1); } }
+@keyframes ripple { 0% { opacity: .7; transform: scale(1); } 100% { opacity: 0; transform: scale(2.3); } }
+@keyframes rise { to { opacity: 1; transform: none; } }
+@keyframes tag { to { opacity: 1; letter-spacing: .26em; } }
+
 /* ---------- Movimento ---------- */
 @keyframes fade { from { opacity: 0; } }
 @keyframes pop { from { opacity: 0; transform: translateY(10px) scale(.94); } }
 @keyframes sheet { from { opacity: 0; transform: translateY(46px); } }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }
+  /* senza animazioni la schermata d'apertura mostra subito logo e nome */
+  #splash .wm span, #splash .tag, #splash .coin3d, #splash .shadow { opacity: 1 !important; transform: none !important; }
+  #splash .tag { letter-spacing: .26em; }
 }
 
 /* ---------- Catalogo euro (suggerimenti nel form e scheda dettaglio) ---------- */
@@ -484,3 +545,20 @@ dialog input[type="number"]::-webkit-outer-spin-button { -webkit-appearance: non
 
 /* bandiera sempre piccola, accanto al nome (anche dentro il catalogo) */
 .cat-sel .flag, .cat-list .flag { width: 16px; height: auto; margin-right: 5px; border-radius: 2px; }
+
+/* ---------- Foto ingrandita (tocco su una foto) ---------- */
+#zoom {
+  max-width: none; width: 100vw; height: 100dvh; max-height: none; margin: 0; padding: 20px; border-radius: 0; overflow: hidden;
+  background: rgba(4, 9, 18, .94); box-shadow: none; animation: fade .2s ease both; cursor: zoom-out;
+}
+#zoom[open] { display: grid; place-items: center; animation: fade .2s ease both; }
+#zoom img {
+  width: min(92vw, 78dvh, 680px); height: auto; aspect-ratio: 1; object-fit: contain; border-radius: 50%; background: #e8ebf0;
+  box-shadow: 0 0 0 3px var(--brass), 0 24px 70px rgba(0, 0, 0, .65);
+}
+.zoom-x {
+  position: fixed; top: calc(env(safe-area-inset-top) + 14px); right: 16px; width: 44px; height: 44px; border-radius: 50%;
+  border: 1px solid var(--line); background: rgba(255, 255, 255, .1); color: #fff; font-size: 1.7rem; line-height: 1; cursor: pointer;
+}
+/* foto che si possono ingrandire */
+.zoomable { cursor: zoom-in; }

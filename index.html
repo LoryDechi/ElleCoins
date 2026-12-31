@@ -12,6 +12,19 @@
   <title>ElleCoins</title>
 </head>
 <body>
+  <!-- apertura -->
+  <div id="splash" aria-hidden="true">
+    <div class="stage">
+      <span class="ring"></span><span class="ring r2"></span>
+      <div class="shadow"></div>
+      <div class="coin3d"><img src="logo.svg" alt=""></div>
+    </div>
+    <div class="wm">
+      <span style="--k:0">E</span><span style="--k:1">l</span><span style="--k:2">l</span><span style="--k:3">e</span><span style="--k:4">C</span><span style="--k:5">o</span><span style="--k:6">i</span><span style="--k:7">n</span><span style="--k:8">s</span>
+    </div>
+    <div class="tag">Medagliere euro</div>
+  </div>
+
   <!-- icone -->
   <svg width="0" height="0" style="position:absolute" aria-hidden="true">
     <symbol id="i-grid" viewBox="0 0 24 24"><circle cx="7.5" cy="7.5" r="3.5"/><circle cx="16.5" cy="7.5" r="3.5"/><circle cx="7.5" cy="16.5" r="3.5"/><circle cx="16.5" cy="16.5" r="3.5"/></symbol>
@@ -197,6 +210,12 @@
       <button type="button" id="crop-cancel" class="btn">Annulla</button>
       <button type="button" id="crop-ok" class="btn primary">Usa foto</button>
     </div>
+  </dialog>
+
+  <!-- Foto ingrandita -->
+  <dialog id="zoom" aria-label="Foto ingrandita">
+    <div id="zoom-body"></div>
+    <button type="button" id="zoom-close" class="zoom-x" aria-label="Chiudi">&times;</button>
   </dialog>
 
   <script src="app.js"></script>

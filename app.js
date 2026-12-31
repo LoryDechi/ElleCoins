@@ -43,6 +43,36 @@ function mkThumb(image, w) {
   return img;
 }
 
+/* ---------- Foto ingrandita ---------- */
+let zoomUrl = null;
+function openZoom(imgEl) {
+  $('#zoom-body').replaceChildren(imgEl);
+  $('#zoom').showModal();
+}
+/** Ingrandisce una foto salvata (Blob). */
+function zoomBlob(blob) {
+  if (zoomUrl) URL.revokeObjectURL(zoomUrl);
+  zoomUrl = URL.createObjectURL(blob);
+  const img = new Image();
+  img.alt = 'Foto ingrandita';
+  img.src = zoomUrl;
+  openZoom(img);
+}
+/** Ingrandisce l'immagine del catalogo (miniatura da 500 px, con ripiego sull'originale). */
+function zoomCatalog(image) {
+  const img = mkThumb(image, 500);
+  img.loading = 'eager';
+  img.alt = 'Foto ingrandita';
+  openZoom(img);
+}
+/** Rende cliccabile un elemento per ingrandire la foto. */
+function makeZoomable(el, open) {
+  el.classList.add('zoomable');
+  el.setAttribute('role', 'button');
+  el.setAttribute('aria-label', 'Ingrandisci la foto');
+  el.addEventListener('click', (ev) => { ev.stopPropagation(); open(); });
+}
+
 /* ---------- Distinzione visiva per tipo (circolazione / commemorative / speciali) ---------- */
 const EU_RING = '<svg viewBox="0 0 20 20" width="12" height="12" aria-hidden="true">' +
   Array.from({ length: 12 }, (_, i) => {
@@ -485,7 +515,11 @@ function showPicked(e) {
       ${e.id === pickedId ? '<span class="cat-ok">✓ Selezionata</span>' : '<button type="button" class="btn primary" id="cat-select">Seleziona</button>'}
       ${e.image ? '<button type="button" class="btn" id="cat-use-img">Usa l\'immagine come foto</button>' : ''}
     </div></div>`;
-  if (e.image) sel.querySelector('.cat-img').appendChild(mkThumb(e.image, 250));
+  if (e.image) {
+    const holder = sel.querySelector('.cat-img');
+    holder.appendChild(mkThumb(e.image, 250));
+    makeZoomable(holder, () => zoomCatalog(e.image));
+  }
   const selBtn = $('#cat-select');
   if (selBtn) selBtn.addEventListener('click', () => pickCatalog(e));
   const btn = $('#cat-use-img');
@@ -677,6 +711,7 @@ function openDetail(coin) {
     </div>`;
   detail.showModal();
   $('#detail-title-focus').focus();
+  if (coin.photoFront) makeZoomable(detail.querySelector('.face'), () => zoomBlob(coin.photoFront));
   enhanceDetail(coin);
 }
 
@@ -705,7 +740,12 @@ async function enhanceDetail(coin) {
     <p class="src">Fonte: <a href="${esc(e.source)}" target="_blank" rel="noopener">Wikipedia</a> (CC BY-SA 4.0).${imgCredit}</p>`;
   if (!coin.photoFront && e.image) {
     const face = detail.querySelector('.face');
-    if (face) { face.classList.remove('blank'); face.textContent = ''; face.style.backgroundImage = `url("${e.image.url}")`; }
+    if (face) {
+      face.classList.remove('blank');
+      face.textContent = '';
+      face.style.backgroundImage = `url("${thumbUrl(e.image.url, 500) || e.image.url}")`;
+      makeZoomable(face, () => zoomCatalog(e.image));
+    }
   }
 }
 
@@ -840,6 +880,20 @@ async function importBackup(file) {
   }
 }
 
+/* ---------- Schermata d'apertura ---------- */
+(function splash() {
+  const s = $('#splash');
+  if (!s) return;
+  const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const hide = () => {
+    if (s.classList.contains('hide')) return;
+    s.classList.add('hide');
+    setTimeout(() => s.remove(), 700);
+  };
+  s.addEventListener('click', hide); // un tocco la salta
+  setTimeout(hide, reduce ? 600 : 2200);
+})();
+
 /* ---------- Avvio ---------- */
 function setupTabs() {
   document.querySelectorAll('.tabs button').forEach((b) => b.addEventListener('click', () => {
@@ -887,6 +941,16 @@ async function init() {
     openForm(fresh);
   });
   $('#btn-delete').addEventListener('click', deleteCoin);
+
+  // foto ingrandita: si chiude con un tocco ovunque, con la X o con Esc
+  const zoomDlg = $('#zoom');
+  zoomDlg.addEventListener('click', () => zoomDlg.close());
+  zoomDlg.addEventListener('close', () => {
+    $('#zoom-body').replaceChildren();
+    if (zoomUrl) { URL.revokeObjectURL(zoomUrl); zoomUrl = null; }
+  });
+  // anteprima nel form: ingrandisce la foto in uso (nuova o già salvata)
+  makeZoomable($('#prev-coin'), () => { const b = newFront || editing?.photoFront; if (b) zoomBlob(b); });
   bindPhoto('#photo-front', '#prev-front', (b) => { newFront = b; });
   bindPhoto('#photo-front-cam', '#prev-front', (b) => { newFront = b; });
   $('#btn-recenter').addEventListener('click', async () => {
