@@ -1,7 +1,7 @@
-const VERSION = 'v33';
+const VERSION = 'v35';
 const CORE = `core-${VERSION}`;
 const RUNTIME = `runtime-${VERSION}`;
-const ASSETS = ['./', 'index.html', 'styles.css', 'app.js', 'data/euro-catalog.json', 'manifest.webmanifest', 'logo.svg', 'fonts/bodoni-moda.woff2', 'icon-192.png', 'icon-512.png'].concat(['ad','at','be','bg','cy','hr','ee','fi','fr','de','gr','ie','it','lv','lt','lu','mt','mc','nl','pt','sm','sk','si','es','va','eu'].map((c) => 'flags/' + c + '.png'));
+const ASSETS = ['./', 'index.html', 'styles.css', 'app.js', 'data/euro-catalog.json', 'manifest.webmanifest', 'logo.svg', 'fonts/bodoni-moda.woff2', 'icon-v3-192.png', 'icon-v3-512.png'].concat(['ad','at','be','bg','cy','hr','ee','fi','fr','de','gr','ie','it','lv','lt','lu','mt','mc','nl','pt','sm','sk','si','es','va','eu'].map((c) => 'flags/' + c + '.png'));
 
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(CORE).then((c) => c.addAll(ASSETS)).then(() => self.skipWaiting()));
