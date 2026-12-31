@@ -7,13 +7,66 @@ const COUNTRIES = ['Andorra', 'Austria', 'Belgio', 'Bulgaria', 'Cipro', 'Croazia
   'Città del Vaticano', 'Comune UE'];
 const DENOMS = ['1 cent', '2 cent', '5 cent', '10 cent', '20 cent', '50 cent', '1 €', '2 €', '5 €', '10 €', '20 €', 'Altro'];
 const TYPES = ['Circolazione', 'Commemorativa nazionale', 'Commemorativa comune UE', 'Tiratura limitata / set', 'Altro'];
-const CONDITIONS = ['', 'FDC', 'SPL', 'BB', 'MB', 'Circolata'];
 
 const TF_URL = 'https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@4.22.0/dist/tf.min.js';
 const MOBILENET_URL = 'https://cdn.jsdelivr.net/npm/@tensorflow-models/mobilenet@2.1.1/dist/mobilenet.min.js';
 
 const $ = (s) => document.querySelector(s);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+/* ---------- Bandiere (file locali in flags/, da flagcdn.com) ---------- */
+const FLAG_CODES = {
+  'Andorra': 'ad', 'Austria': 'at', 'Belgio': 'be', 'Bulgaria': 'bg', 'Cipro': 'cy', 'Croazia': 'hr', 'Estonia': 'ee',
+  'Finlandia': 'fi', 'Francia': 'fr', 'Germania': 'de', 'Grecia': 'gr', 'Irlanda': 'ie', 'Italia': 'it', 'Lettonia': 'lv',
+  'Lituania': 'lt', 'Lussemburgo': 'lu', 'Malta': 'mt', 'Monaco': 'mc', 'Paesi Bassi': 'nl', 'Portogallo': 'pt',
+  'San Marino': 'sm', 'Slovacchia': 'sk', 'Slovenia': 'si', 'Spagna': 'es', 'Città del Vaticano': 'va', 'Comune UE': 'eu',
+};
+const flagHtml = (country) => (FLAG_CODES[country] ? `<img class="flag" src="flags/${FLAG_CODES[country]}.png" alt="" width="18" height="12">` : '');
+
+/** Miniatura Wikimedia a larghezza w (le originali pesano anche oltre 1 MB). */
+function thumbUrl(url, w) {
+  let m = url.match(/^(https:\/\/(?:upload|thumb)\.wikimedia\.org\/.+\/thumb\/.+)\/\d+px-([^/]+)$/);
+  if (m) return `${m[1]}/${w}px-${m[2]}`;
+  m = url.match(/^(https:\/\/upload\.wikimedia\.org\/wikipedia\/(?:commons|it))\/([0-9a-f]\/[0-9a-f]{2})\/([^/]+)$/);
+  return m ? `${m[1]}/thumb/${m[2]}/${m[3]}/${w}px-${m[3]}${/\.svg$/i.test(m[3]) ? '.png' : ''}` : null;
+}
+/** <img> con miniatura; se Wikimedia la rifiuta (es. troppe richieste) ripiega su una più grande e poi sull'originale. */
+function mkThumb(image, w) {
+  const img = new Image();
+  img.alt = '';
+  img.loading = 'lazy';
+  img.decoding = 'async';
+  const chain = [...new Set([thumbUrl(image.url, w), thumbUrl(image.url, 250), image.url].filter(Boolean))];
+  let i = 0;
+  img.src = chain[0];
+  img.addEventListener('error', () => { if (++i < chain.length) img.src = chain[i]; });
+  return img;
+}
+
+/* ---------- Distinzione visiva per tipo (circolazione / commemorative / speciali) ---------- */
+const EU_RING = '<svg viewBox="0 0 20 20" width="12" height="12" aria-hidden="true">' +
+  Array.from({ length: 12 }, (_, i) => {
+    const a = (i * Math.PI) / 6;
+    return `<circle cx="${(10 + 7.5 * Math.sin(a)).toFixed(1)}" cy="${(10 - 7.5 * Math.cos(a)).toFixed(1)}" r="1.6" fill="currentColor"/>`;
+  }).join('') + '</svg>';
+const KINDS = {
+  'Circolazione': { k: 'circ', label: 'Circolazione', icon: '' },
+  'Commemorativa nazionale': { k: 'comm', label: 'Commemorativa', icon: '★' },
+  'Commemorativa comune UE': { k: 'eu', label: 'Comune UE', icon: EU_RING },
+  'Tiratura limitata / set': { k: 'set', label: 'Tiratura limitata', icon: '◆' },
+};
+const kindOf = (type) => KINDS[type] || null;
+/** Etichetta colorata del tipo. full: usa il nome completo del tipo invece di quello breve. */
+const kindPill = (type, full) => {
+  const k = kindOf(type);
+  if (!k) return '';
+  return `<span class="kind kind-${k.k}">${k.icon ? `<i aria-hidden="true">${k.icon}</i>` : ''}${esc(full ? type : k.label)}</span>`;
+};
+/** Medaglietta sul bordo della moneta: solo per le speciali, le monete di circolazione restano "lisce". */
+const kindMark = (type) => {
+  const k = kindOf(type);
+  return k && k.k !== 'circ' ? `<span class="mark mark-${k.k}" title="${esc(type)}">${k.icon}</span>` : '';
+};
 
 /* ---------- Database (IndexedDB) ---------- */
 let db;
@@ -227,10 +280,11 @@ function thumbStyle(blob) {
 function coinSlot(c, opts = {}) {
   const li = document.createElement('li');
   li.className = 'slot';
+  if (kindOf(c.type)) li.dataset.kind = kindOf(c.type).k;
   li.style.setProperty('--i', Math.min(opts.i || 0, 14));
   li.tabIndex = 0;
   li.setAttribute('role', 'button');
-  li.setAttribute('aria-label', `${c.country} ${c.denomination} ${c.year || ''}`.trim());
+  li.setAttribute('aria-label', `${c.country} ${c.denomination} ${c.year || ''} ${c.type || ''}`.trim());
   const meter = opts.pct !== undefined;
   const face = c.photoFront
     ? `<div class="face" style="${thumbStyle(c.photoFront)}"></div>`
@@ -238,10 +292,11 @@ function coinSlot(c, opts = {}) {
   li.innerHTML = `
     <div class="pocket">
       <div class="coin${meter ? ' meter' : ''}"${meter ? ` style="--p:${opts.pct}"` : ''}>${face}</div>
+      ${kindMark(c.type)}
       ${c.quantity > 1 ? `<span class="qty">×${c.quantity}</span>` : ''}
     </div>
     <div class="cap">
-      ${opts.country ? `<span class="cty">${esc(c.country)}</span>` : ''}
+      ${opts.country ? `<span class="cty">${flagHtml(c.country)}${esc(c.country)}</span>` : ''}
       <span class="den">${esc(c.denomination)}</span>
       <span class="yr">${esc(c.year || '—')}</span>
     </div>
@@ -269,7 +324,7 @@ function renderList() {
   const fc = $('#f-country').value, fd = $('#f-denom').value, ft = $('#f-type').value;
   const rows = coins
     .filter((c) => (!fc || c.country === fc) && (!fd || c.denomination === fd) && (!ft || c.type === ft))
-    .filter((c) => !q || [c.country, c.denomination, c.year, c.type, c.event, c.notes, c.condition].join(' ').toLowerCase().includes(q))
+    .filter((c) => !q || [c.country, c.denomination, c.year, c.type, c.event, c.notes].join(' ').toLowerCase().includes(q))
     .sort((a, b) => a.country.localeCompare(b.country) || String(a.year).localeCompare(String(b.year)));
 
   // griglia raggruppata per paese
@@ -283,7 +338,7 @@ function renderList() {
       last = c.country;
       const h = document.createElement('li');
       h.className = 'section';
-      h.innerHTML = `<span class="country">${esc(c.country)}</span><span class="rule"></span><span class="n">${perCountry[c.country]}</span>`;
+      h.innerHTML = `<span class="country">${flagHtml(c.country)}${esc(c.country)}</span><span class="rule"></span><span class="n">${perCountry[c.country]}</span>`;
       list.appendChild(h);
     }
     list.appendChild(coinSlot(c, { i }));
@@ -312,7 +367,7 @@ function renderInfo() {
   const max = Math.max(1, ...Object.values(byCountry));
   const bars = Object.entries(byCountry)
     .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
-    .map(([k, v]) => `<div class="bar"><span class="k">${esc(k)}</span><span class="track"><i style="width:${Math.round((v / max) * 100)}%"></i></span><span class="v">${v}</span></div>`)
+    .map(([k, v]) => `<div class="bar"><span class="k">${flagHtml(k)}${esc(k)}</span><span class="track"><i style="width:${Math.round((v / max) * 100)}%"></i></span><span class="v">${v}</span></div>`)
     .join('');
   $('#stats').innerHTML = coins.length
     ? `<div class="bigstat"><b>${total}</b><span>pezzi<br>in ${coins.length} schede</span></div><div class="bars">${bars}</div>`
@@ -325,6 +380,163 @@ async function reload() {
   refreshFilters();
   renderList();
   renderInfo();
+}
+
+/* ---------- Catalogo euro (data/euro-catalog.json, generato da tools/build-catalog.mjs) ---------- */
+let catalog = null;
+let catalogPromise = null;
+function loadCatalog() {
+  catalogPromise ||= fetch('data/euro-catalog.json')
+    .then((r) => (r.ok ? r.json() : Promise.reject(new Error('catalogo non disponibile'))))
+    .then((j) => { catalog = j.coins; return catalog; })
+    .catch(() => { catalogPromise = null; return []; });
+  return catalogPromise;
+}
+const catalogById = (id) => (catalog || []).find((c) => c.id === id);
+const fmtNum = (n) => Number(n).toLocaleString('it-IT');
+const licenseLabel = (im) => (!im ? '' : im.license === 'Euro' ? 'immagine BCE' : im.license);
+
+let pickedId = null;   // voce di catalogo confermata con "Seleziona" (è quella che si salva)
+let previewId = null;  // voce solo in anteprima: non tocca i campi del form
+let shownId = null;    // voce di cui la scheda è attualmente aperta
+let curMintage = null; // tiratura (solo informativa) della voce di catalogo selezionata
+
+/** Bandiera accanto all'etichetta Paese, quando il nome è valido. */
+function updateCountryFlag() {
+  const img = $('#country-flag');
+  const code = FLAG_CODES[$('#country').value];
+  img.hidden = !code;
+  if (code) img.src = `flags/${code}.png`;
+}
+
+/** Campo informativo "Tiratura": visibile solo se il catalogo la conosce. */
+function setMintage(n) {
+  curMintage = n || null;
+  $('#mintage-row').hidden = !curMintage;
+  $('#mintage').value = curMintage ? `${fmtNum(curMintage)} pezzi` : '';
+}
+
+/** Il campo Descrizione cresce con il testo, così non serve la barra di scorrimento. */
+function autosize(el) {
+  el.style.height = 'auto';
+  el.style.height = el.scrollHeight + 2 + 'px';
+}
+let autoNotes = '';    // ultima descrizione inserita automaticamente dal catalogo
+let sugToken = 0;
+
+/** La voce di catalogo vale per paese, taglio e (se indicato) anno. Le monete di circolazione valgono per un periodo. */
+function catalogMatches(c, country, denom, year) {
+  if ((country && c.country !== country) || c.denomination !== denom) return false;   // paese vuoto = qualsiasi paese
+  if (!year) return true;
+  if (c.year) return c.year === year;
+  return (!c.yearFrom || year >= c.yearFrom) && (!c.yearTo || year <= c.yearTo);
+}
+const catalogYears = (c) => (c.year ? String(c.year) : c.yearFrom ? (c.yearTo && c.yearTo !== c.yearFrom ? `${c.yearFrom}–${c.yearTo}` : c.yearTo ? String(c.yearFrom) : `dal ${c.yearFrom}`) : '—');
+const catalogSortKey = (c) => c.year || c.yearFrom || 0;
+
+async function renderSuggestions() {
+  const token = ++sugToken;
+  const box = $('#cat-box');
+  const country = $('#country').value;
+  const denom = $('#denomination').value;
+  const year = Number($('#year').value) || null;
+  // senza paese si cerca per taglio e anno: l'anno serve, altrimenti l'elenco sarebbe enorme
+  if (country ? !COUNTRIES.includes(country) : !year) { box.hidden = true; return; }
+  const all = await loadCatalog();
+  if (token !== sugToken) return;
+  const list = all.filter((c) => catalogMatches(c, country, denom, year))
+    .sort((a, b) => catalogSortKey(a) - catalogSortKey(b) || a.country.localeCompare(b.country) || a.type.localeCompare(b.type));
+  // la voce scelta o in anteprima decade se non corrisponde più a paese, taglio o anno
+  const stale = (id) => { const e = id && catalogById(id); return e && !catalogMatches(e, country, denom, year); };
+  if (stale(pickedId)) { pickedId = null; setMintage(null); }
+  if (stale(previewId)) previewId = null;
+  if (!pickedId && !previewId) { $('#cat-sel').hidden = true; shownId = null; }
+  box.hidden = list.length === 0;
+  $('#cat-count').textContent = list.length ? `(${list.length})` : '';
+  const ul = $('#cat-list');
+  ul.innerHTML = '';
+  list.forEach((c) => {
+    const li = document.createElement('li');
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.dataset.id = c.id;
+    b.className = `k-${(kindOf(c.type) || { k: 'circ' }).k}${c.id === (previewId || pickedId) ? ' on' : ''}`;
+    const sub = [country ? '' : `${flagHtml(c.country)}${esc(c.country)}`, esc(c.series || ''), c.mintage ? `Tiratura ${fmtNum(c.mintage)}` : '']
+      .filter(Boolean).join(' · ');
+    b.innerHTML = `<span class="th"></span>
+      <span class="t"><span class="ctop">${kindPill(c.type)}<b class="yr">${catalogYears(c)}</b></span>
+      <span class="ev">${esc(c.event)}</span>${sub ? `<small>${sub}</small>` : ''}</span>`;
+    if (c.image) b.querySelector('.th').appendChild(mkThumb(c.image, 120));
+    b.addEventListener('click', () => previewCatalog(c));
+    li.appendChild(b);
+    ul.appendChild(li);
+  });
+}
+
+function showPicked(e) {
+  const sel = $('#cat-sel');
+  shownId = e.id;
+  sel.hidden = false;
+  const desc = e.description || '';
+  const short = desc.length > 230 ? desc.slice(0, 230).replace(/\s+\S*$/, '') + '…' : desc;
+  sel.innerHTML = `<span class="cat-img"></span>
+    <div class="txt">${kindPill(e.type)} <small>${flagHtml(e.country)}${esc(e.country)}</small><br><strong>${esc(e.event)}</strong>${e.series ? `<br><small>${esc(e.series)}</small>` : ''}${e.mintage ? `<br><small>Tiratura: ${fmtNum(e.mintage)} pezzi</small>` : ''}${short ? `<br>${esc(short)}` : ''}
+    <div class="cat-actions">
+      ${e.id === pickedId ? '<span class="cat-ok">✓ Selezionata</span>' : '<button type="button" class="btn primary" id="cat-select">Seleziona</button>'}
+      ${e.image ? '<button type="button" class="btn" id="cat-use-img">Usa l\'immagine come foto</button>' : ''}
+    </div></div>`;
+  if (e.image) sel.querySelector('.cat-img').appendChild(mkThumb(e.image, 250));
+  const selBtn = $('#cat-select');
+  if (selBtn) selBtn.addEventListener('click', () => pickCatalog(e));
+  const btn = $('#cat-use-img');
+  if (btn) btn.addEventListener('click', () => useCatalogImage(e));
+}
+
+/** Tocco su una voce: solo anteprima, i campi del form (e quindi i filtri) non cambiano. */
+function previewCatalog(e) {
+  const sel = $('#cat-sel');
+  if (!sel.hidden && shownId === e.id) {   // secondo tocco sulla stessa voce: chiude la scheda
+    sel.hidden = true;
+    shownId = null;
+    previewId = null;
+  } else {
+    previewId = e.id;
+    showPicked(e);
+  }
+  document.querySelectorAll('#cat-list button').forEach((b) => b.classList.toggle('on', b.dataset.id === (previewId || pickedId)));
+}
+
+/** "Seleziona": conferma la voce e precompila i campi. */
+function pickCatalog(e) {
+  pickedId = e.id;
+  previewId = e.id;
+  $('#country').value = e.country;   // utile quando si è cercato senza indicare il paese
+  $('#country').setCustomValidity('');
+  updateCountryFlag();
+  if (e.year) $('#year').value = e.year;
+  $('#type').value = e.type;
+  $('#event').value = e.event;
+  // la descrizione sostituisce il testo solo se vuoto o inserito in automatico da una scelta precedente
+  const notes = $('#notes');
+  if (!notes.value.trim() || notes.value === autoNotes) { notes.value = e.description || ''; autoNotes = notes.value; autosize(notes); }
+  setMintage(e.mintage);
+  showPicked(e);
+  renderSuggestions();
+}
+
+async function useCatalogImage(e) {
+  const st = $('#form-status');
+  st.textContent = 'Scarico l\'immagine…';
+  try {
+    const res = await fetch(e.image.url, { mode: 'cors' });
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    const blob = await resizeImage(await res.blob(), 800);
+    newFront = blob;
+    setPreview($('#prev-front'), blob);
+    st.textContent = '';
+  } catch (err) {
+    st.textContent = 'Immagine non scaricabile (sei offline?).';
+  }
 }
 
 /* ---------- Form moneta ---------- */
@@ -350,18 +562,28 @@ function openForm(coin) {
   $('#dlg-title').textContent = coin ? 'Modifica moneta' : 'Nuova moneta';
   $('#country').value = coin?.country || '';
   $('#country').setCustomValidity('');
+  updateCountryFlag();
   $('#denomination').value = coin?.denomination || '2 €';
   $('#year').value = coin?.year || '';
   $('#type').value = coin?.type || TYPES[0];
   $('#event').value = coin?.event || '';
-  $('#condition').value = coin?.condition || '';
   $('#quantity').value = coin?.quantity || 1;
   $('#notes').value = coin?.notes || '';
   $('#form-status').textContent = '';
+  pickedId = coin?.catalogId || null;
+  setMintage(pickedId ? coin?.mintage : null);
+  previewId = null;
+  shownId = null;
+  autoNotes = '';
+  $('#cat-sel').hidden = true;
+  $('#cat-box').hidden = true;
+  if (pickedId) loadCatalog().then(() => { const e = catalogById(pickedId); if (e) showPicked(e); });
+  renderSuggestions();
   $('#btn-delete').hidden = !coin;
   $('#btn-save').disabled = false;
   setPreview($('#prev-front'), coin?.photoFront);
   dlg.showModal();
+  autosize($('#notes'));
   // evita che il focus automatico sul primo campo apra subito i suggerimenti del paese
   $('#dlg-title').focus();
 }
@@ -378,11 +600,16 @@ async function saveForm(e) {
     year: $('#year').value ? Number($('#year').value) : '',
     type: $('#type').value,
     event: $('#event').value.trim(),
-    condition: $('#condition').value,
     quantity: Math.max(1, Number($('#quantity').value) || 1),
     notes: $('#notes').value.trim(),
     updatedAt: Date.now(),
   };
+  delete rec.condition;   // campo rimosso dall'app
+  if (pickedId) await loadCatalog();   // evita di perdere il collegamento se il catalogo non è ancora caricato
+  const picked = pickedId && catalogById(pickedId);
+  const linked = picked && catalogMatches(picked, rec.country, rec.denomination, rec.year || null);
+  rec.catalogId = linked ? pickedId : undefined;
+  rec.mintage = linked ? curMintage || picked.mintage || undefined : undefined;
   if (newFront) { rec.photoFront = newFront; rec.embedding = null; rec.photoRev = Date.now(); }
 
   const isNew = !editing;
@@ -434,20 +661,52 @@ function openDetail(coin) {
     ? `<div class="face" style="background-image:url('${detailUrl}')"></div>`
     : `<div class="face blank">${esc(coin.denomination)}</div>`;
   $('#detail-body').innerHTML = `
-    <div class="hero"><div class="pocket"><div class="coin">${face}</div></div></div>
+    <div class="hero"${kindOf(coin.type) ? ` data-kind="${kindOf(coin.type).k}"` : ''}><div class="pocket"><div class="coin">${face}</div>${kindMark(coin.type)}</div></div>
     <div class="label">
-      <span class="eyebrow">${esc(coin.country)}</span>
+      <div class="kind-row">${kindPill(coin.type, true)}</div>
+      <span class="eyebrow">${flagHtml(coin.country)}${esc(coin.country)}</span>
       <h2 class="detail-title">${esc(coin.denomination)}${coin.year ? `<small>${esc(coin.year)}</small>` : ''}</h2>
       ${coin.event ? `<p class="event">${esc(coin.event)}</p>` : ''}
       <div class="dl">
         ${row('Tipo', coin.type)}
-        ${row('Condizione', coin.condition)}
         ${row('Quantità', coin.quantity)}
-        ${row('Note', coin.notes)}
+        ${row('Tiratura', coin.mintage ? `${fmtNum(coin.mintage)} pezzi` : '')}
       </div>
+      ${coin.notes ? `<p class="cat-extra notes">${esc(coin.notes)}</p>` : ''}
+      <div id="detail-cat" class="cat-extra"></div>
     </div>`;
   detail.showModal();
   $('#detail-title-focus').focus();
+  enhanceDetail(coin);
+}
+
+/** Aggiunge alla scheda descrizione, dati di emissione e (senza foto propria) l'immagine del catalogo. */
+async function enhanceDetail(coin) {
+  if (!coin.catalogId) return;
+  await loadCatalog();
+  const e = catalogById(coin.catalogId);
+  const box = $('#detail-cat');
+  if (!e || !box || detailCoin !== coin) return;
+  const dl = detail.querySelector('.dl');
+  if (dl && e.mintage && !coin.mintage) {   // monete salvate prima che la tiratura venisse registrata
+    dl.insertAdjacentHTML('beforeend', `<div class="dl-row"><span class="k">Tiratura</span><span class="lead"></span><span class="v">${esc(fmtNum(e.mintage))} pezzi</span></div>`);
+  }
+  const meta = [
+    e.series ? `Serie: ${e.series}` : '',
+    e.issued ? `Emissione: ${new Date(e.issued).toLocaleDateString('it-IT')}` : '',
+    e.designer ? `Disegnatore: ${e.designer}` : '',
+  ].filter(Boolean).map(esc).join(' · ');
+  const imgCredit = e.image
+    ? ` Immagine: <a href="${esc(e.image.page)}" target="_blank" rel="noopener">${esc(licenseLabel(e.image))}</a>${e.image.author && e.image.license !== 'Euro' ? ', ' + esc(e.image.author) : ''}.`
+    : '';
+  // la descrizione del catalogo è già nel campo Descrizione della moneta; la mostro qui solo se quel campo è vuoto
+  box.innerHTML = `${e.description && !coin.notes ? `<p>${esc(e.description)}</p>` : ''}
+    ${meta ? `<p class="src">${meta}</p>` : ''}
+    <p class="src">Fonte: <a href="${esc(e.source)}" target="_blank" rel="noopener">Wikipedia</a> (CC BY-SA 4.0).${imgCredit}</p>`;
+  if (!coin.photoFront && e.image) {
+    const face = detail.querySelector('.face');
+    if (face) { face.classList.remove('blank'); face.textContent = ''; face.style.backgroundImage = `url("${e.image.url}")`; }
+  }
 }
 
 function closeDetail() {
@@ -603,7 +862,10 @@ async function init() {
   });
   fillSelect($('#denomination'), DENOMS);
   fillSelect($('#type'), TYPES);
-  fillSelect($('#condition'), CONDITIONS);
+  ['#country', '#denomination', '#year'].forEach((s) => $(s).addEventListener('input', renderSuggestions));
+  $('#country').addEventListener('input', updateCountryFlag);
+  $('#notes').addEventListener('input', (e) => autosize(e.target));
+  $('#denomination').addEventListener('change', renderSuggestions);
   setupTabs();
 
   ['#q', '#f-country', '#f-denom', '#f-type'].forEach((s) => $(s).addEventListener('input', renderList));

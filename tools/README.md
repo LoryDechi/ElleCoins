@@ -1,0 +1,23 @@
+# Catalogo euro
+
+`build-catalog.mjs` genera `../data/euro-catalog.json` da it.wikipedia.org:
+
+- 2 € commemorativi 2004 → anno corrente (pagine "2 euro commemorativi emessi nel <anno>");
+- monete di circolazione di 25 paesi, per serie e taglio (pagine "Monete euro <aggettivo>", sezione "Faccia nazionale");
+- metadati di licenza dei file immagine.
+
+```powershell
+cd tools
+npm install                    # solo la prima volta (cheerio)
+node build-catalog.mjs         # usa le pagine in .cache se già scaricate
+node build-catalog.mjs --refresh   # riscarica tutto da Wikipedia
+```
+
+Dopo la rigenerazione incrementa `VERSION` in `sw.js` per aggiornare la cache dell'app.
+
+## Licenze
+
+- Testi: CC BY-SA 4.0 (Wikipedia). Il file `euro-catalog.json` va quindi distribuito con la stessa licenza e
+  con attribuzione (già nei metadati e nell'interfaccia).
+- Immagini: non incluse nel repository, solo collegate a Wikimedia. Quasi tutte hanno licenza "Euro"
+  (BCE): riproduzione fedele consentita, non è una licenza aperta. Alcune sono Public domain o CC.

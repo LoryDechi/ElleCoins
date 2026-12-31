@@ -144,7 +144,7 @@
         <span class="hint">Foto del lato nazionale o commemorativo</span>
       </div>
 
-      <label>Paese
+      <label>Paese <img id="country-flag" class="flag" alt="" hidden>
         <input id="country" list="countries" type="text" required autocomplete="off" placeholder="Scrivi per cercare (es. Fin…)">
         <datalist id="countries"></datalist>
       </label>
@@ -156,22 +156,26 @@
           <input id="year" type="number" inputmode="numeric" min="1999" max="2100" placeholder="es. 2012">
         </label>
       </div>
+      <div id="cat-box" class="cat-box" hidden>
+        <div class="cat-head">Dal catalogo <span id="cat-count"></span></div>
+        <ul id="cat-list" class="cat-list"></ul>
+        <div id="cat-sel" class="cat-sel" hidden></div>
+        <div class="cat-credit">Testi: <a href="https://it.wikipedia.org/wiki/Monete_in_euro" target="_blank" rel="noopener">Wikipedia</a>, CC BY-SA 4.0. Immagini: BCE / Wikimedia.</div>
+      </div>
       <label>Tipo
         <select id="type" required></select>
       </label>
-      <label>Evento / descrizione
+      <label>Evento
         <input id="event" type="text" placeholder="es. 10 anni dell'euro">
       </label>
-      <div class="row">
-        <label>Condizione
-          <select id="condition"></select>
-        </label>
-        <label>Quantità
-          <input id="quantity" type="number" inputmode="numeric" min="1" value="1">
-        </label>
-      </div>
-      <label>Note
-        <textarea id="notes" rows="2"></textarea>
+      <label>Quantità
+        <input id="quantity" type="number" inputmode="numeric" min="1" value="1">
+      </label>
+      <label id="mintage-row" hidden>Tiratura <span class="info-tag">dal catalogo</span>
+        <input id="mintage" type="text" readonly tabindex="-1">
+      </label>
+      <label>Descrizione
+        <textarea id="notes" rows="3" placeholder="Si compila dal catalogo, oppure scrivila tu"></textarea>
       </label>
 
       <div id="form-status" class="muted small"></div>

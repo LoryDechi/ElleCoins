@@ -372,3 +372,115 @@ dialog .row > label { flex: 1; min-width: 0; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }
 }
+
+/* ---------- Catalogo euro (suggerimenti nel form e scheda dettaglio) ---------- */
+.cat-box { margin-top: 18px; padding: 10px 12px 8px; border: 1px dashed #b9a97f; border-radius: 10px; background: rgba(168, 131, 42, .06); }
+.cat-head { font-size: .64rem; font-weight: 600; text-transform: uppercase; letter-spacing: .16em; color: var(--paper-mute); }
+.cat-head span { font-weight: 500; letter-spacing: .04em; text-transform: none; }
+.cat-list { list-style: none; margin: 6px 0 0; padding: 0; max-height: 190px; overflow-y: auto; }
+.cat-list li { margin: 0; }
+.cat-list button {
+  display: flex; gap: 10px; align-items: baseline; width: 100%; padding: 8px 2px; border: 0; border-bottom: 1px solid #dccfae;
+  background: transparent; color: var(--paper-ink); font: inherit; font-size: .92rem; text-align: left; cursor: pointer;
+}
+.cat-list button:active, .cat-list button.on { background: rgba(168, 131, 42, .14); }
+.cat-list .y { flex: none; font-variant-numeric: tabular-nums; font-weight: 700; color: var(--paper-mute); min-width: 2.6em; }
+.cat-list .t { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.cat-list .c { flex: none; font-size: .72rem; color: var(--paper-mute); }
+.cat-sel { margin-top: 10px; display: flex; gap: 12px; align-items: flex-start; }
+
+.cat-sel .txt { min-width: 0; font-size: .86rem; line-height: 1.4; color: #3a3f4a; }
+.cat-sel .btn { padding: 8px 14px; font-size: .84rem; color: var(--paper-ink); border-color: #b9a97f; }
+.cat-sel .btn.primary { background: var(--brass); border-color: var(--brass-d); color: var(--ink); }
+.cat-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 10px; }
+.cat-ok { font-weight: 700; font-size: .84rem; color: #3f6b2a; }
+.cat-credit { margin-top: 8px; font-size: .7rem; color: var(--paper-mute); }
+.cat-credit a { color: inherit; }
+.cat-extra { margin-top: 14px; text-align: left; font-size: .9rem; line-height: 1.5; color: #3a3f4a; }
+.cat-extra p { margin: 0 0 8px; }
+.cat-extra .src { font-size: .72rem; color: var(--paper-mute); }
+.cat-extra .src a { color: inherit; }
+.cat-list small, .cat-sel small { color: var(--paper-mute); font-size: .76rem; }
+
+/* ---------- Tipo moneta: etichette, medaglietta e anello ---------- */
+.kind {
+  display: inline-flex; align-items: center; gap: 5px; padding: 3px 10px 3px 8px; border-radius: 999px; border: 1px solid;
+  font: 700 .62rem/1.3 var(--sans); letter-spacing: .1em; text-transform: uppercase; white-space: nowrap;
+}
+.kind i { font-style: normal; display: inline-flex; align-items: center; font-size: .8rem; line-height: 1; }
+.kind-circ { background: #e6e1d3; color: #6b6552; border-color: #cfc7b0; }
+.kind-comm { background: linear-gradient(180deg, #f6e6b0, #e9cf79); color: #5e4812; border-color: #c9a227; }
+.kind-eu   { background: #d8e4fb; color: #1f3f7a; border-color: #6c93d6; }
+.kind-set  { background: #ead6f6; color: #5b2a78; border-color: #a97bc8; }
+
+/* medaglietta in alto a destra sul bordo dell'incavo (le monete di circolazione ne sono prive) */
+.mark {
+  position: absolute; top: -1%; right: -1%; z-index: 2; width: 26px; height: 26px; border-radius: 50%;
+  display: grid; place-items: center; font-size: .82rem; line-height: 1; box-shadow: 0 2px 6px rgba(0,0,0,.6);
+}
+.mark svg { width: 15px; height: 15px; }
+.mark-comm { background: radial-gradient(circle at 35% 30%, #fff1b8, #d6b25a 60%, #a8832a); color: #4a3608; }
+.mark-eu   { background: radial-gradient(circle at 35% 30%, #5b8ee6, #2552b0); color: #ffd84a; }
+.mark-set  { background: radial-gradient(circle at 35% 30%, #c58be6, #7a3fa3); color: #fff; }
+
+/* anello luminoso attorno all'incavo, nel vassoio e nel dettaglio */
+[data-kind="comm"] .pocket { --kc: #d6b25a; --kg: rgba(214,178,90,.5); }
+[data-kind="eu"]   .pocket { --kc: #4f86e0; --kg: rgba(79,134,224,.5); }
+[data-kind="set"]  .pocket { --kc: #b06bd6; --kg: rgba(176,107,214,.5); }
+[data-kind="comm"] .pocket, [data-kind="eu"] .pocket, [data-kind="set"] .pocket {
+  box-shadow: inset 0 4px 10px rgba(0,0,0,.85), inset 0 -1px 0 rgba(255,255,255,.06), 0 0 0 2px var(--kc), 0 0 16px var(--kg);
+}
+.kind-row { display: flex; justify-content: center; margin-bottom: 10px; }
+.kind-row:empty { display: none; }
+
+/* elenco del catalogo: barra colorata a sinistra e etichetta a destra */
+.cat-list button { border-left: 4px solid transparent; padding-left: 8px; align-items: center; }
+.cat-list button.k-comm { border-left-color: #d6b25a; }
+.cat-list button.k-eu   { border-left-color: #4f86e0; }
+.cat-list button.k-set  { border-left-color: #b06bd6; }
+.cat-list button.k-circ { border-left-color: #cfc7b0; }
+.cat-list .kind { flex: none; align-self: center; }
+.cat-sel .kind { margin-bottom: 4px; }
+
+/* ---------- Barre di scorrimento discrete ---------- */
+/* finestre: si scorre normalmente, ma senza barra grigia di sistema */
+dialog { scrollbar-width: none; }
+dialog::-webkit-scrollbar { display: none; }
+/* elenco del catalogo: barra sottile nel colore della carta */
+.cat-list { scrollbar-width: thin; scrollbar-color: #c9b27a transparent; padding-right: 4px; }
+.cat-list::-webkit-scrollbar { width: 4px; }
+.cat-list::-webkit-scrollbar-track { background: transparent; }
+.cat-list::-webkit-scrollbar-thumb { background: #c9b27a; border-radius: 4px; }
+
+/* ---------- Descrizione senza barra di scorrimento, tiratura informativa ---------- */
+dialog label textarea { overflow: hidden; scrollbar-width: none; min-height: 3.2em; }
+dialog label textarea::-webkit-scrollbar { display: none; }
+.info-tag { margin-left: 6px; padding: 1px 7px; border-radius: 999px; background: rgba(168, 131, 42, .14); color: var(--paper-mute); font-size: .58rem; letter-spacing: .1em; vertical-align: 1px; }
+dialog label input[readonly] { color: var(--paper-mute); border-bottom-style: dotted; cursor: default; }
+
+/* campi numerici (Anno, Quantità) senza le freccette di sistema */
+dialog input[type="number"] { -moz-appearance: textfield; appearance: textfield; }
+dialog input[type="number"]::-webkit-inner-spin-button,
+dialog input[type="number"]::-webkit-outer-spin-button { -webkit-appearance: none; appearance: none; margin: 0; display: none; }
+
+/* ---------- Bandiere e anteprime foto nel catalogo ---------- */
+.flag { width: 18px; height: auto; margin-right: 6px; border-radius: 2px; vertical-align: -2px; box-shadow: 0 0 0 1px rgba(0,0,0,.2); }
+.flag[hidden] { display: none; }
+.eyebrow .flag { vertical-align: -1px; }
+.bar .k .flag { vertical-align: -2px; }
+
+.cat-list { max-height: 340px; }
+.cat-list button { display: grid; grid-template-columns: 56px 1fr; gap: 12px; align-items: center; padding: 8px 4px 8px 8px; }
+.cat-list .th { width: 56px; height: 56px; border-radius: 50%; overflow: hidden; display: grid; place-items: center; background: #e8ebf0; box-shadow: inset 0 0 0 1px rgba(0,0,0,.12); }
+.cat-list .th img { width: 100%; height: 100%; object-fit: contain; }
+.cat-list .t { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.cat-list .ctop { display: flex; align-items: center; gap: 8px; }
+.cat-list .yr { font-variant-numeric: tabular-nums; color: var(--paper-mute); }
+.cat-list .ev { font-size: .92rem; line-height: 1.3; }
+
+.cat-sel .cat-img { flex: none; width: 104px; height: 104px; border-radius: 50%; overflow: hidden; background: #e8ebf0; display: grid; place-items: center; box-shadow: inset 0 0 0 1px rgba(0,0,0,.12); }
+.cat-sel .cat-img img { width: 100%; height: 100%; object-fit: contain; border-radius: 0; background: none; }
+.cat-sel .cat-img:empty { display: none; }
+
+/* bandiera sempre piccola, accanto al nome (anche dentro il catalogo) */
+.cat-sel .flag, .cat-list .flag { width: 16px; height: auto; margin-right: 5px; border-radius: 2px; }

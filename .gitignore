@@ -1,0 +1,8 @@
+# configurazione dell'editor (non serve al sito)
+*.code-workspace
+.kiro/
+.vscode/
+
+# strumenti di sviluppo: dipendenze e pagine scaricate
+node_modules/
+.cache/
