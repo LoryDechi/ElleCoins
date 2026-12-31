@@ -8,8 +8,9 @@ const COUNTRIES = ['Andorra', 'Austria', 'Belgio', 'Bulgaria', 'Cipro', 'Croazia
 const DENOMS = ['1 cent', '2 cent', '5 cent', '10 cent', '20 cent', '50 cent', '1 €', '2 €', '5 €', '10 €', '20 €', 'Altro'];
 const TYPES = ['Circolazione', 'Commemorativa nazionale', 'Commemorativa comune UE', 'Tiratura limitata / set', 'Altro'];
 
-const TF_URL = 'https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@4.22.0/dist/tf.min.js';
-const MOBILENET_URL = 'https://cdn.jsdelivr.net/npm/@tensorflow-models/mobilenet@2.1.1/dist/mobilenet.min.js';
+const TRANSFORMERS_URL = 'https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.7.6';
+const EMB_MODEL = 'Xenova/dinov2-small';
+const EMB_VER = 'dinov2s-1';   // cambia se cambia il modello: le impronte vecchie vengono ricalcolate
 
 const $ = (s) => document.querySelector(s);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -252,42 +253,73 @@ cropDlg.addEventListener('close', () => {
   if (resolve) resolve(cropResult);
 });
 
-/* ---------- Impronte immagine (MobileNet, in locale) ---------- */
+/* ---------- Impronte immagine (DINOv2 in locale) ---------- */
+// DINOv2 è addestrato per confrontare l'aspetto visivo degli oggetti: molto più adatto
+// delle etichette ImageNet di MobileNet a distinguere una moneta da un'altra.
 let modelPromise = null;
-function loadScript(src) {
-  return new Promise((resolve, reject) => {
-    const s = document.createElement('script');
-    s.src = src;
-    s.onload = resolve;
-    s.onerror = () => reject(new Error('Impossibile caricare ' + src));
-    document.head.appendChild(s);
-  });
-}
 function loadModel() {
   if (!modelPromise) {
     modelPromise = (async () => {
-      await loadScript(TF_URL);
-      await loadScript(MOBILENET_URL);
-      return window.mobilenet.load({ version: 1, alpha: 1.0 });
+      const tfm = await import(TRANSFORMERS_URL);
+      tfm.env.allowLocalModels = false;
+      const extractor = await tfm.pipeline('image-feature-extraction', EMB_MODEL);
+      return { extractor, RawImage: tfm.RawImage };
     })();
     modelPromise.catch(() => { modelPromise = null; });
   }
   return modelPromise;
 }
-async function embed(blob) {
-  const model = await loadModel();
-  const bmp = await createImageBitmap(blob);
-  // ritaglio quadrato centrale a 224x224
+
+/** Disegna la moneta (ruotata di `deg`) in un canvas 224x224, solo dentro il cerchio. */
+function coinCanvas(bmp, deg) {
+  const S = 224;
   const side = Math.min(bmp.width, bmp.height);
   const c = document.createElement('canvas');
-  c.width = c.height = 224;
-  c.getContext('2d').drawImage(bmp, (bmp.width - side) / 2, (bmp.height - side) / 2, side, side, 0, 0, 224, 224);
-  bmp.close();
-  const vec = window.tf.tidy(() => Array.from(model.infer(c, true).dataSync()));
-  const norm = Math.hypot(...vec) || 1;
-  return vec.map((v) => v / norm);
+  c.width = c.height = S;
+  const ctx = c.getContext('2d');
+  ctx.fillStyle = '#e8ebf0';
+  ctx.fillRect(0, 0, S, S);
+  ctx.save();
+  ctx.beginPath();
+  ctx.arc(S / 2, S / 2, S / 2 - 2, 0, Math.PI * 2);
+  ctx.clip();
+  ctx.translate(S / 2, S / 2);
+  ctx.rotate((deg * Math.PI) / 180);
+  ctx.drawImage(bmp, (bmp.width - side) / 2, (bmp.height - side) / 2, side, side, -S / 2, -S / 2, S, S);
+  ctx.restore();
+  return c;
+}
+
+const unit = (v) => {
+  const n = Math.hypot(...v) || 1;
+  return v.map((x) => x / n);
+};
+
+/** Impronte della moneta a più rotazioni (la foto può essere ruotata rispetto a quella salvata). */
+async function embedAngles(blob, angles) {
+  const { extractor, RawImage } = await loadModel();
+  const bmp = await createImageBitmap(blob);
+  const out = [];
+  try {
+    for (const a of angles) {
+      const res = await extractor(RawImage.fromCanvas(coinCanvas(bmp, a)));
+      const [, n, d] = res.dims;
+      const data = res.data;
+      const cls = Array.from(data.subarray(0, d));
+      const mean = new Array(d).fill(0);
+      for (let i = 1; i < n; i++) for (let j = 0; j < d; j++) mean[j] += data[i * d + j] / (n - 1);
+      out.push([...unit(cls), ...unit(mean)].map((x) => x / Math.SQRT2));
+    }
+  } finally {
+    bmp.close();
+  }
+  return out;
+}
+async function embed(blob) {
+  return (await embedAngles(blob, [0]))[0];
 }
 const cosine = (a, b) => a.reduce((s, v, i) => s + v * b[i], 0);
+const needsEmb = (c) => c.photoFront && (!c.embedding || c.embVer !== EMB_VER);
 
 /* ---------- Stato e rendering ---------- */
 let coins = [];
@@ -402,11 +434,27 @@ function renderInfo() {
   $('#stats').innerHTML = coins.length
     ? `<div class="bigstat"><b>${total}</b><span>pezzi<br>in ${coins.length} schede</span></div><div class="bars">${bars}</div>`
     : '<p class="muted">Ancora nessuna moneta.</p>';
-  $('#missing-count').textContent = coins.filter((c) => c.photoFront && !c.embedding).length;
+  $('#missing-count').textContent = coins.filter(needsEmb).length;
+}
+
+/** Unisce il testo di un evento alla descrizione, senza perdere nulla e senza duplicarlo. */
+function mergeEventIntoNotes(event, notes) {
+  const ev = (event || '').trim();
+  const n = (notes || '').trim();
+  if (!ev) return n;
+  if (!n) return ev;
+  return n.includes(ev) ? n : `${ev}\n\n${n}`;
 }
 
 async function reload() {
   coins = await dbAll();
+  // le monete di circolazione non hanno un evento: il testo (es. il soggetto raffigurato) va nella descrizione.
+  // Sistema anche le monete salvate prima e quelle importate da un vecchio backup.
+  for (const c of coins.filter((x) => x.type === 'Circolazione' && x.event && x.event.trim())) {
+    c.notes = mergeEventIntoNotes(c.event, c.notes);
+    c.event = '';
+    await dbPut(c);
+  }
   refreshFilters();
   renderList();
   renderInfo();
@@ -540,6 +588,20 @@ function previewCatalog(e) {
   document.querySelectorAll('#cat-list button').forEach((b) => b.classList.toggle('on', b.dataset.id === (previewId || pickedId)));
 }
 
+/**
+ * Il campo Evento ha senso solo per le monete speciali. Per quelle di circolazione resta nascosto;
+ * se contiene del testo (cambio di tipo), questo passa alla descrizione.
+ */
+function syncEventField(moveText) {
+  const circ = $('#type').value === 'Circolazione';
+  $('#event').closest('label').hidden = circ;
+  if (circ && moveText && $('#event').value.trim()) {
+    $('#notes').value = mergeEventIntoNotes($('#event').value, $('#notes').value);
+    $('#event').value = '';
+    autosize($('#notes'));
+  }
+}
+
 /** "Seleziona": conferma la voce e precompila i campi. */
 function pickCatalog(e) {
   pickedId = e.id;
@@ -549,10 +611,14 @@ function pickCatalog(e) {
   updateCountryFlag();
   if (e.year) $('#year').value = e.year;
   $('#type').value = e.type;
-  $('#event').value = e.event;
+  // monete di circolazione: nessun evento, il soggetto raffigurato (nel catalogo è in "event") va nella descrizione
+  const circ = e.type === 'Circolazione';
+  $('#event').value = circ ? '' : e.event;
+  syncEventField(false);
+  const text = circ ? [e.event, e.description].filter(Boolean).join('\n\n') : (e.description || '');
   // la descrizione sostituisce il testo solo se vuoto o inserito in automatico da una scelta precedente
   const notes = $('#notes');
-  if (!notes.value.trim() || notes.value === autoNotes) { notes.value = e.description || ''; autoNotes = notes.value; autosize(notes); }
+  if (!notes.value.trim() || notes.value === autoNotes) { notes.value = text; autoNotes = notes.value; autosize(notes); }
   setMintage(e.mintage);
   showPicked(e);
   renderSuggestions();
@@ -588,6 +654,34 @@ function setPreview(img, blob) {
   img.src = u;
 }
 
+/* ---- Modifiche non salvate ---- */
+const leaveDlg = $('#leave');
+let formSnap = '';   // stato del form all'apertura, per capire se è stato modificato
+const formState = () => JSON.stringify([
+  $('#country').value, $('#denomination').value, $('#year').value, $('#type').value,
+  $('#event').value, $('#quantity').value, $('#notes').value, pickedId || '', newFront ? 1 : 0,
+]);
+const formDirty = () => formState() !== formSnap;
+
+/** Chiude il form senza chiedere nulla (dopo salvataggio, eliminazione o scarto). */
+function closeForm() {
+  formSnap = formState();   // da qui in poi il form risulta "pulito": nessun avviso alla chiusura
+  dlg.close();
+}
+
+/** Esce dal form e, se si stava modificando una moneta, torna alla sua pagina di dettaglio. */
+function leaveForm() {
+  closeForm();
+  if (editing) openDetail(coins.find((c) => c.id === editing.id) || editing);
+}
+
+/** Esce dal form; se ci sono modifiche non salvate chiede prima conferma. */
+function requestLeaveForm() {
+  if (!formDirty()) { leaveForm(); return; }
+  if (!leaveDlg.open) leaveDlg.showModal();
+  $('#leave-title').focus();
+}
+
 function openForm(coin) {
   editing = coin || null;
   newFront = null;
@@ -616,6 +710,8 @@ function openForm(coin) {
   $('#btn-delete').hidden = !coin;
   $('#btn-save').disabled = false;
   setPreview($('#prev-front'), coin?.photoFront);
+  syncEventField(false);
+  formSnap = formState();
   dlg.showModal();
   autosize($('#notes'));
   // evita che il focus automatico sul primo campo apra subito i suggerimenti del paese
@@ -624,6 +720,7 @@ function openForm(coin) {
 
 async function saveForm(e) {
   e.preventDefault();
+  syncEventField(true);   // una moneta di circolazione non salva mai un evento
   const btn = $('#btn-save');
   btn.disabled = true;
   const status = $('#form-status');
@@ -655,22 +752,23 @@ async function saveForm(e) {
     btn.disabled = false;
     return;
   }
-  dlg.close();
+  closeForm();
   await reload();
   toast('Moneta salvata');
   // l'impronta per la ricerca da foto si calcola in secondo piano, senza far attendere
-  if (rec.photoFront && !rec.embedding) embedLater(id, rec.photoRev);
+  if (needsEmb(rec)) embedLater(id, rec.photoRev);
   if (!isNew) openDetail(coins.find((c) => c.id === id));
 }
 
 async function embedLater(id, rev) {
   try {
     const rec = await dbGet(id);
-    if (!rec || !rec.photoFront || rec.embedding) return;
+    if (!rec || !needsEmb(rec)) return;
     const emb = await embed(rec.photoFront);
     const latest = await dbGet(id);
-    if (latest && latest.photoRev === rev && !latest.embedding) {
+    if (latest && latest.photoRev === rev && needsEmb(latest)) {
       latest.embedding = emb;
+      latest.embVer = EMB_VER;
       await dbPut(latest);
     }
     coins = await dbAll();
@@ -782,7 +880,7 @@ function toast(msg) {
 async function deleteCoin() {
   if (!editing || !confirm('Eliminare questa moneta?')) return;
   await dbDelete(editing.id);
-  dlg.close();
+  closeForm();
   await reload();
 }
 
@@ -800,13 +898,25 @@ function bindPhoto(inputSel, imgSel, setter) {
 
 /* ---------- Ricerca da foto ---------- */
 async function ensureEmbeddings(statusEl) {
-  const todo = coins.filter((c) => c.photoFront && !c.embedding);
+  const todo = coins.filter(needsEmb);
   for (let i = 0; i < todo.length; i++) {
     statusEl.textContent = `Calcolo impronte ${i + 1}/${todo.length}…`;
     todo[i].embedding = await embed(todo[i].photoFront);
+    todo[i].embVer = EMB_VER;
     await dbPut(todo[i]);
   }
   return todo.length;
+}
+
+let searchBlob = null;   // ultima foto cercata, riusabile per una nuova moneta
+
+/** Apre il form "Nuova moneta" con la foto della ricerca già inserita. */
+function addFromSearch() {
+  if (!searchBlob) return;
+  const blob = searchBlob;
+  openForm(null);
+  newFront = blob;
+  setPreview($('#prev-front'), blob);
 }
 
 async function searchByPhoto(file) {
@@ -815,20 +925,25 @@ async function searchByPhoto(file) {
   results.innerHTML = '';
   urls.forEach(URL.revokeObjectURL);
   urls = [];
+  searchBlob = null;
+  $('#search-add').hidden = true;
   try {
     const blob = await cropPhoto(await resizeImage(file, 1200));
     if (!blob) { status.textContent = ''; return; }
+    searchBlob = blob;
+    $('#search-add').hidden = false;
     const u = URL.createObjectURL(blob);
     urls.push(u);
     $('#search-preview').innerHTML = `<div class="pocket xl"><div class="coin"><div class="face" style="background-image:url('${u}')"></div></div></div>`;
-    status.textContent = 'Caricamento modello (la prima volta serve connessione)…';
+    status.textContent = 'Caricamento modello (la prima volta serve connessione, circa 25 MB)…';
     await loadModel();
     await ensureEmbeddings(status);
     status.textContent = 'Confronto…';
-    const q = await embed(blob);
+    // la foto può essere ruotata rispetto a quella salvata: provo 12 rotazioni e tengo la migliore
+    const qs = await embedAngles(blob, Array.from({ length: 12 }, (_, i) => i * 30));
     const ranked = coins
-      .filter((c) => c.embedding)
-      .map((c) => ({ c, s: cosine(q, c.embedding) }))
+      .filter((c) => c.embedding && c.embVer === EMB_VER)
+      .map((c) => ({ c, s: Math.max(...qs.map((q) => cosine(q, c.embedding))) }))
       .sort((a, b) => b.s - a.s)
       .slice(0, 5);
     if (!ranked.length) { status.textContent = 'Nessuna moneta con foto nella collezione.'; return; }
@@ -920,17 +1035,26 @@ async function init() {
   $('#country').addEventListener('input', updateCountryFlag);
   $('#notes').addEventListener('input', (e) => autosize(e.target));
   $('#denomination').addEventListener('change', renderSuggestions);
+  $('#type').addEventListener('change', () => syncEventField(true));
   setupTabs();
 
   ['#q', '#f-country', '#f-denom', '#f-type'].forEach((s) => $(s).addEventListener('input', renderList));
   $('#fab').addEventListener('click', () => openForm(null));
   $('#form').addEventListener('submit', saveForm);
-  const cancelForm = () => {
-    dlg.close();
-    if (editing) openDetail(coins.find((c) => c.id === editing.id) || editing);
-  };
-  $('#btn-cancel').addEventListener('click', cancelForm);
-  closeOnBackdrop(dlg, cancelForm);
+  $('#btn-cancel').addEventListener('click', requestLeaveForm);
+  closeOnBackdrop(dlg, requestLeaveForm);
+  // Esc o tasto indietro: stessa conferma. Se il browser non permette di annullare la chiusura,
+  // il form viene riaperto subito con i dati ancora dentro.
+  dlg.addEventListener('cancel', (e) => { e.preventDefault(); requestLeaveForm(); });
+  dlg.addEventListener('close', () => {
+    // l'evento arriva in ritardo: se nel frattempo il form è stato riaperto non si fa nulla
+    if (!dlg.open && formDirty()) { dlg.showModal(); requestLeaveForm(); }
+  });
+  $('#leave-stay').addEventListener('click', () => leaveDlg.close());
+  $('#leave-discard').addEventListener('click', () => { leaveDlg.close(); leaveForm(); });
+  $('#leave-save').addEventListener('click', () => { leaveDlg.close(); $('#form').requestSubmit(); });
+  closeOnBackdrop(leaveDlg, () => leaveDlg.close());
+  window.addEventListener('beforeunload', (e) => { if (dlg.open && formDirty()) { e.preventDefault(); e.returnValue = ''; } });
   closeOnBackdrop(detail, closeDetail);
   closeOnBackdrop(cropDlg, () => cropDlg.close());
   $('#detail-close').addEventListener('click', closeDetail);
@@ -962,6 +1086,7 @@ async function init() {
     setPreview($('#prev-front'), cropped);
   });
 
+  $('#search-add').addEventListener('click', addFromSearch);
   ['#search-photo', '#search-photo-cam'].forEach((sel) => $(sel).addEventListener('change', (e) => {
     const f = e.target.files[0];
     e.target.value = '';

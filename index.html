@@ -88,6 +88,9 @@
       <div id="search-preview" class="center"></div>
       <div id="search-status" class="muted center"></div>
       <ul id="search-results" class="grid results"></ul>
+      <div class="cta">
+        <button type="button" id="search-add" class="btn primary" hidden><svg class="ic"><use href="#i-pen"/></svg>Non è tra queste: aggiungi come nuova</button>
+      </div>
     </section>
 
     <!-- Info / backup -->
@@ -198,6 +201,17 @@
         <button type="submit" id="btn-save" class="btn primary">Salva</button>
       </div>
     </form>
+  </dialog>
+
+  <!-- Conferma uscita dal form -->
+  <dialog id="leave" aria-labelledby="leave-title">
+    <h2 id="leave-title" tabindex="-1">Modifiche non salvate</h2>
+    <p class="muted">Hai cambiato dei dati o la foto senza salvare. Se esci ora andranno persi.</p>
+    <div class="actions stack">
+      <button type="button" id="leave-save" class="btn primary">Salva</button>
+      <button type="button" id="leave-stay" class="btn">Continua a modificare</button>
+      <button type="button" id="leave-discard" class="btn danger">Scarta le modifiche</button>
+    </div>
   </dialog>
 
   <!-- Centratura foto -->

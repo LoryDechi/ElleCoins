@@ -293,6 +293,12 @@ dialog .btn.danger { color: #9c2a1e; border-color: transparent; flex: 0 0 auto; 
 .actions { display: flex; gap: 10px; margin-top: 22px; }
 .actions .btn { flex: 1; }
 .actions .btn.danger { flex: 0 0 auto; }
+/* conferma uscita: tre pulsanti in colonna, il più sicuro in alto */
+#leave { max-width: 440px; }
+#leave h2:focus { outline: none; }
+.actions.stack { flex-direction: column; }
+.actions.stack .btn, .actions.stack .btn.danger { width: 100%; flex: 0 0 auto; }
+.actions.stack .btn.danger { border-color: #d8b9b2; }
 
 /* campi sulla carta: solo una riga sotto */
 dialog label {
