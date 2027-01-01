@@ -1032,10 +1032,13 @@ function addFromSearch() {
 
 // Somiglianza grezza (coseno) → percentuale. Nelle prove monete diverse stanno intorno a 0,87-0,93
 // e la stessa moneta fotografata di nuovo intorno a 0,95: sotto SIM_LOW è "senza relazione".
-const SIM_LOW = 0.86;
-const SIM_HIGH = 0.97;
-const MATCH_MIN_PCT = 35;
-const matchPct = (s) => Math.round(Math.max(0, Math.min(1, (s - SIM_LOW) / (SIM_HIGH - SIM_LOW))) * 100);
+// Con foto reali i valori assoluti cambiano molto (luce, sfondo, fotocamera), quindi la percentuale è RELATIVA
+// alla collezione: 0% = somiglianza tipica di una moneta qualunque (mediana), 100% = SIM_HIGH o più.
+const SIM_HIGH = 0.95;
+const SIM_BASE_FALLBACK = 0.8;   // con poche monete la mediana non è affidabile
+const MATCH_MIN_PCT = 25;
+const matchPct = (s, base) => Math.round(Math.max(0, Math.min(1, (s - base) / Math.max(SIM_HIGH - base, 0.03))) * 100);
+const median = (a) => { const b = [...a].sort((x, y) => x - y); return b[Math.floor((b.length - 1) / 2)]; };
 
 let searchQs = null;   // impronte della foto cercata, una per ogni rotazione provata
 
@@ -1044,14 +1047,16 @@ function showSearchResults() {
   const status = $('#search-status');
   const results = $('#search-results');
   results.innerHTML = '';
-  const ranked = coins
+  const scored = coins
     .filter((c) => c.embedding && c.embVer === EMB_VER)
     .map((c) => ({ c, s: similarity(searchQs, c.embedding) }))
-    .sort((a, b) => b.s - a.s)
-    .slice(0, 5);
-  if (!ranked.length) { status.textContent = 'Nessuna moneta con foto nella collezione.'; return; }
-  status.textContent = matchPct(ranked[0].s) >= MATCH_MIN_PCT ? 'Le più simili nella tua collezione' : 'Nessuna corrispondenza convincente: ecco le più vicine';
-  ranked.forEach(({ c, s }, i) => results.appendChild(coinSlot(c, { i, pct: matchPct(s), country: true })));
+    .sort((a, b) => b.s - a.s);
+  if (!scored.length) { status.textContent = 'Nessuna moneta con foto nella collezione.'; return; }
+  const base = scored.length >= 6 ? Math.min(median(scored.map((x) => x.s)), SIM_HIGH - 0.05) : SIM_BASE_FALLBACK;
+  const ranked = scored.slice(0, 5);
+  console.debug('Somiglianze grezze (prime 5):', ranked.map((x) => x.s.toFixed(3)), '| mediana collezione:', base.toFixed(3));
+  status.textContent = matchPct(ranked[0].s, base) >= MATCH_MIN_PCT ? 'Le più simili nella tua collezione' : 'Somiglianze deboli: controlla bene le più vicine';
+  ranked.forEach(({ c, s }, i) => results.appendChild(coinSlot(c, { i, pct: matchPct(s, base), country: true })));
 }
 
 /** Prova anche tutte le altre rotazioni della foto (se la moneta era inclinata o ruotata). */
