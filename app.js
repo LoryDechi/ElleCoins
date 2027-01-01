@@ -10,7 +10,14 @@ const TYPES = ['Circolazione', 'Commemorativa nazionale', 'Commemorativa comune 
 
 const TRANSFORMERS_URL = 'https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.7.6';
 const EMB_MODEL = 'Xenova/dinov2-small';
-const EMB_VER = 'dinov2s-1';   // cambia se cambia il modello: le impronte vecchie vengono ricalcolate
+const EMB_VER = 'dinov2s-2';   // cambia se cambia il modello o il modo di calcolare: le impronte vecchie vengono ricalcolate
+const COIN_ZOOM = 1.25;        // ingrandimento di base: taglia l'anello esterno, uguale per tutte le monete
+// viste di riferimento [rotazione°, zoom]: la foto cercata non sarà mai identica a quella salvata
+const REF_VIEWS = [0.9, 1, 1.1].flatMap((z) => [-12, 0, 12].map((d) => [d, z]));
+// La foto cercata si confronta prima dritta (il caso comune, e il più preciso); provare tante rotazioni
+// aumenta le false somiglianze, quindi le altre si provano solo su richiesta ("Prova con la foto ruotata").
+const SEARCH_ANGLES = [0];
+const EXTRA_ANGLES = Array.from({ length: 11 }, (_, i) => (i + 1) * 30);
 
 const $ = (s) => document.querySelector(s);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -257,12 +264,25 @@ cropDlg.addEventListener('close', () => {
 // DINOv2 è addestrato per confrontare l'aspetto visivo degli oggetti: molto più adatto
 // delle etichette ImageNet di MobileNet a distinguere una moneta da un'altra.
 let modelPromise = null;
+let modelLoaded = false;
+let onModelProgress = null;   // (0-1) durante il download del modello, per la barra di avanzamento
 function loadModel() {
   if (!modelPromise) {
     modelPromise = (async () => {
       const tfm = await import(TRANSFORMERS_URL);
       tfm.env.allowLocalModels = false;
-      const extractor = await tfm.pipeline('image-feature-extraction', EMB_MODEL);
+      const files = {};
+      const extractor = await tfm.pipeline('image-feature-extraction', EMB_MODEL, {
+        progress_callback: (p) => {
+          if (p.status === 'progress' && p.file) {
+            files[p.file] = { loaded: p.loaded, total: p.total };
+            const all = Object.values(files);
+            const total = all.reduce((s, f) => s + (f.total || 0), 0);
+            if (total && onModelProgress) onModelProgress(all.reduce((s, f) => s + (f.loaded || 0), 0) / total);
+          }
+        },
+      });
+      modelLoaded = true;
       return { extractor, RawImage: tfm.RawImage };
     })();
     modelPromise.catch(() => { modelPromise = null; });
@@ -270,13 +290,18 @@ function loadModel() {
   return modelPromise;
 }
 
-/** Disegna la moneta (ruotata di `deg`) in un canvas 224x224, solo dentro il cerchio. */
-function coinCanvas(bmp, deg) {
+/**
+ * Disegna la moneta in un canvas 224x224, solo dentro il cerchio, in bianco e nero con contrasto stirato
+ * (meno sensibile a luce e colore). `deg` ruota la foto, `zoom` la ingrandisce rispetto a COIN_ZOOM,
+ * che taglia l'anello esterno uguale per tutte le monete e lascia il disegno centrale.
+ */
+function coinCanvas(bmp, deg, zoom = 1) {
   const S = 224;
+  const k = zoom * COIN_ZOOM;
   const side = Math.min(bmp.width, bmp.height);
   const c = document.createElement('canvas');
   c.width = c.height = S;
-  const ctx = c.getContext('2d');
+  const ctx = c.getContext('2d', { willReadFrequently: true });
   ctx.fillStyle = '#e8ebf0';
   ctx.fillRect(0, 0, S, S);
   ctx.save();
@@ -285,40 +310,96 @@ function coinCanvas(bmp, deg) {
   ctx.clip();
   ctx.translate(S / 2, S / 2);
   ctx.rotate((deg * Math.PI) / 180);
-  ctx.drawImage(bmp, (bmp.width - side) / 2, (bmp.height - side) / 2, side, side, -S / 2, -S / 2, S, S);
+  ctx.drawImage(bmp, (bmp.width - side) / 2, (bmp.height - side) / 2, side, side, (-S * k) / 2, (-S * k) / 2, S * k, S * k);
   ctx.restore();
+
+  // bianco e nero; contrasto stirato tra il 2° e il 98° percentile dei punti dentro il cerchio
+  const img = ctx.getImageData(0, 0, S, S);
+  const px = img.data;
+  const gray = new Float32Array(S * S);
+  const hist = new Uint32Array(256);
+  let n = 0;
+  for (let y = 0; y < S; y++) {
+    for (let x = 0; x < S; x++) {
+      const i = y * S + x;
+      gray[i] = 0.299 * px[i * 4] + 0.587 * px[i * 4 + 1] + 0.114 * px[i * 4 + 2];
+      if (Math.hypot(x - S / 2, y - S / 2) < S / 2 - 3) { hist[Math.min(255, Math.round(gray[i]))]++; n++; }
+    }
+  }
+  const pct = (q) => { let acc = 0; for (let v = 0; v < 256; v++) { acc += hist[v]; if (acc >= n * q) return v; } return 255; };
+  const lo = pct(0.02), hi = pct(0.98);
+  for (let i = 0; i < S * S; i++) {
+    const v = Math.max(0, Math.min(255, ((gray[i] - lo) / Math.max(1, hi - lo)) * 255));
+    px[i * 4] = px[i * 4 + 1] = px[i * 4 + 2] = v;
+    px[i * 4 + 3] = 255;
+  }
+  ctx.putImageData(img, 0, 0);
   return c;
 }
 
-const unit = (v) => {
-  const n = Math.hypot(...v) || 1;
-  return v.map((x) => x / n);
-};
+const frame = () => new Promise((r) => requestAnimationFrame(() => r()));
 
-/** Impronte della moneta a più rotazioni (la foto può essere ruotata rispetto a quella salvata). */
-async function embedAngles(blob, angles) {
+/**
+ * Impronte della moneta, una per vista [rotazione in gradi, zoom]. Ogni impronta è la media dei dettagli
+ * dell'immagine in 4 quadranti (2x2), ciascuno normalizzato: tiene conto di dove sta ogni parte del disegno.
+ * onStep(i) viene chiamata dopo ogni vista, per la barra di avanzamento.
+ */
+async function embedViews(blob, views, onStep) {
   const { extractor, RawImage } = await loadModel();
   const bmp = await createImageBitmap(blob);
   const out = [];
   try {
-    for (const a of angles) {
-      const res = await extractor(RawImage.fromCanvas(coinCanvas(bmp, a)));
+    for (let v = 0; v < views.length; v++) {
+      const res = await extractor(RawImage.fromCanvas(coinCanvas(bmp, views[v][0], views[v][1])));
       const [, n, d] = res.dims;
       const data = res.data;
-      const cls = Array.from(data.subarray(0, d));
-      const mean = new Array(d).fill(0);
-      for (let i = 1; i < n; i++) for (let j = 0; j < d; j++) mean[j] += data[i * d + j] / (n - 1);
-      out.push([...unit(cls), ...unit(mean)].map((x) => x / Math.SQRT2));
+      const grid = Math.round(Math.sqrt(n - 1));
+      const cells = Array.from({ length: 4 }, () => new Float32Array(d));
+      const cnt = [0, 0, 0, 0];
+      for (let i = 1; i < n; i++) {
+        const p = i - 1;
+        const cell = (Math.floor(p / grid) < grid / 2 ? 0 : 2) + (p % grid < grid / 2 ? 0 : 1);
+        cnt[cell]++;
+        for (let j = 0; j < d; j++) cells[cell][j] += data[i * d + j];
+      }
+      const vec = new Float32Array(4 * d);
+      cells.forEach((cell, k) => {
+        let norm = 0;
+        for (let j = 0; j < d; j++) norm += cell[j] * cell[j];
+        norm = Math.sqrt(norm) || 1;
+        for (let j = 0; j < d; j++) vec[k * d + j] = cell[j] / norm / 2;
+      });
+      out.push(vec);
+      if (onStep) onStep(v + 1);
+      await frame();
     }
   } finally {
     bmp.close();
   }
   return out;
 }
-async function embed(blob) {
-  return (await embedAngles(blob, [0]))[0];
+
+/** Impronta salvata di una moneta: tutte le viste di riferimento in un unico Float32Array. */
+async function embed(blob, onStep) {
+  const views = await embedViews(blob, REF_VIEWS, onStep);
+  const all = new Float32Array(views.length * views[0].length);
+  views.forEach((v, i) => all.set(v, i * v.length));
+  return all;
 }
-const cosine = (a, b) => a.reduce((s, v, i) => s + v * b[i], 0);
+
+/** Somiglianza (0-1) tra le viste della foto cercata e l'impronta salvata: vale la coppia di viste più vicina. */
+function similarity(queries, emb) {
+  const D = queries[0].length;
+  let best = -1;
+  for (let o = 0; o + D <= emb.length; o += D) {
+    for (const q of queries) {
+      let s = 0;
+      for (let j = 0; j < D; j++) s += q[j] * emb[o + j];
+      if (s > best) best = s;
+    }
+  }
+  return best;
+}
 const needsEmb = (c) => c.photoFront && (!c.embedding || c.embVer !== EMB_VER);
 
 /* ---------- Stato e rendering ---------- */
@@ -897,15 +978,45 @@ function bindPhoto(inputSel, imgSel, setter) {
 }
 
 /* ---------- Ricerca da foto ---------- */
-async function ensureEmbeddings(statusEl) {
-  const todo = coins.filter(needsEmb);
+/** Barra di avanzamento: `set(testo, 0-1)`; senza valore la barra scorre in modo indeterminato. */
+function makeProgress(statusEl, barEl) {
+  return {
+    set(text, frac) {
+      statusEl.textContent = text;
+      barEl.hidden = false;
+      barEl.classList.toggle('ind', frac == null);
+      if (frac != null) barEl.style.setProperty('--p', `${Math.round(Math.max(0, Math.min(1, frac)) * 100)}%`);
+    },
+    done() { barEl.hidden = true; },
+  };
+}
+
+/** Peso del download del modello nella barra, in "viste" (una vista = un'analisi di foto). */
+const MODEL_UNITS = 25;
+
+/**
+ * Calcola le impronte mancanti. `base` e `total` collocano questo passo nella barra complessiva
+ * (misurata in viste analizzate).
+ */
+async function ensureEmbeddings(pg, base, total, todo = coins.filter(needsEmb)) {
   for (let i = 0; i < todo.length; i++) {
-    statusEl.textContent = `Calcolo impronte ${i + 1}/${todo.length}…`;
-    todo[i].embedding = await embed(todo[i].photoFront);
+    const label = `Analizzo le monete della collezione: ${i + 1} di ${todo.length}`;
+    pg.set(label, (base + i * REF_VIEWS.length) / total);
+    todo[i].embedding = await embed(todo[i].photoFront, (v) => pg.set(label, (base + i * REF_VIEWS.length + v) / total));
     todo[i].embVer = EMB_VER;
     await dbPut(todo[i]);
   }
   return todo.length;
+}
+
+/** Carica il modello mostrando il download nella barra (solo la prima volta). */
+async function loadModelWithProgress(pg, total) {
+  if (modelLoaded) return 0;
+  const label = 'Scarico il modello di riconoscimento (solo la prima volta, circa 25 MB)';
+  pg.set(label, 0);
+  onModelProgress = (f) => pg.set(label, (f * MODEL_UNITS) / total);
+  try { await loadModel(); } finally { onModelProgress = null; }
+  return MODEL_UNITS;
 }
 
 let searchBlob = null;   // ultima foto cercata, riusabile per una nuova moneta
@@ -919,14 +1030,61 @@ function addFromSearch() {
   setPreview($('#prev-front'), blob);
 }
 
+// Somiglianza grezza (coseno) → percentuale. Nelle prove monete diverse stanno intorno a 0,87-0,93
+// e la stessa moneta fotografata di nuovo intorno a 0,95: sotto SIM_LOW è "senza relazione".
+const SIM_LOW = 0.86;
+const SIM_HIGH = 0.97;
+const MATCH_MIN_PCT = 35;
+const matchPct = (s) => Math.round(Math.max(0, Math.min(1, (s - SIM_LOW) / (SIM_HIGH - SIM_LOW))) * 100);
+
+let searchQs = null;   // impronte della foto cercata, una per ogni rotazione provata
+
+/** Ordina la collezione per somiglianza con la foto cercata e mostra le prime cinque. */
+function showSearchResults() {
+  const status = $('#search-status');
+  const results = $('#search-results');
+  results.innerHTML = '';
+  const ranked = coins
+    .filter((c) => c.embedding && c.embVer === EMB_VER)
+    .map((c) => ({ c, s: similarity(searchQs, c.embedding) }))
+    .sort((a, b) => b.s - a.s)
+    .slice(0, 5);
+  if (!ranked.length) { status.textContent = 'Nessuna moneta con foto nella collezione.'; return; }
+  status.textContent = matchPct(ranked[0].s) >= MATCH_MIN_PCT ? 'Le più simili nella tua collezione' : 'Nessuna corrispondenza convincente: ecco le più vicine';
+  ranked.forEach(({ c, s }, i) => results.appendChild(coinSlot(c, { i, pct: matchPct(s), country: true })));
+}
+
+/** Prova anche tutte le altre rotazioni della foto (se la moneta era inclinata o ruotata). */
+async function searchRotated() {
+  if (!searchBlob || !searchQs) return;
+  const pg = makeProgress($('#search-status'), $('#search-progress'));
+  $('#search-rotated').hidden = true;
+  const label = 'Provo la foto in altre rotazioni';
+  try {
+    pg.set(label, 0);
+    const more = await embedViews(searchBlob, EXTRA_ANGLES.map((a) => [a, 1]), (i) => pg.set(label, i / EXTRA_ANGLES.length));
+    searchQs = [...searchQs, ...more];
+    pg.done();
+    showSearchResults();
+  } catch (err) {
+    console.error(err);
+    pg.done();
+    $('#search-status').textContent = 'Errore: ' + err.message;
+  }
+}
+
 async function searchByPhoto(file) {
   const status = $('#search-status');
   const results = $('#search-results');
+  const pg = makeProgress(status, $('#search-progress'));
+  pg.done();
   results.innerHTML = '';
   urls.forEach(URL.revokeObjectURL);
   urls = [];
   searchBlob = null;
+  searchQs = null;
   $('#search-add').hidden = true;
+  $('#search-rotated').hidden = true;
   try {
     const blob = await cropPhoto(await resizeImage(file, 1200));
     if (!blob) { status.textContent = ''; return; }
@@ -935,22 +1093,25 @@ async function searchByPhoto(file) {
     const u = URL.createObjectURL(blob);
     urls.push(u);
     $('#search-preview').innerHTML = `<div class="pocket xl"><div class="coin"><div class="face" style="background-image:url('${u}')"></div></div></div>`;
-    status.textContent = 'Caricamento modello (la prima volta serve connessione, circa 25 MB)…';
-    await loadModel();
-    await ensureEmbeddings(status);
-    status.textContent = 'Confronto…';
-    // la foto può essere ruotata rispetto a quella salvata: provo 12 rotazioni e tengo la migliore
-    const qs = await embedAngles(blob, Array.from({ length: 12 }, (_, i) => i * 30));
-    const ranked = coins
-      .filter((c) => c.embedding && c.embVer === EMB_VER)
-      .map((c) => ({ c, s: Math.max(...qs.map((q) => cosine(q, c.embedding))) }))
-      .sort((a, b) => b.s - a.s)
-      .slice(0, 5);
-    if (!ranked.length) { status.textContent = 'Nessuna moneta con foto nella collezione.'; return; }
-    status.textContent = 'Le più simili nella tua collezione';
-    ranked.forEach(({ c, s }, i) => results.appendChild(coinSlot(c, { i, pct: Math.round(Math.max(0, s) * 100), country: true })));
+    if (!coins.some((c) => c.photoFront)) { status.textContent = 'Nessuna moneta con foto nella collezione.'; return; }
+
+    // barra unica: download del modello (se serve) + analisi delle monete senza impronta + confronto
+    const todo = coins.filter(needsEmb);
+    const total = (modelLoaded ? 0 : MODEL_UNITS) + todo.length * REF_VIEWS.length + SEARCH_ANGLES.length;
+    pg.set('Preparo la ricerca…');
+    let base = await loadModelWithProgress(pg, total);
+    await ensureEmbeddings(pg, base, total, todo);
+    base += todo.length * REF_VIEWS.length;
+
+    const label = 'Confronto la tua foto con la collezione';
+    pg.set(label, base / total);
+    searchQs = await embedViews(blob, SEARCH_ANGLES.map((a) => [a, 1]), (i) => pg.set(label, (base + i) / total));
+    pg.done();
+    showSearchResults();
+    $('#search-rotated').hidden = false;
   } catch (err) {
     console.error(err);
+    pg.done();
     status.textContent = 'Errore: ' + err.message;
   }
 }
@@ -966,7 +1127,9 @@ const toDataUrl = (blob) => new Promise((res) => {
 async function exportBackup() {
   const out = [];
   for (const c of coins) {
-    out.push({ ...c, photoFront: await toDataUrl(c.photoFront), photoBack: await toDataUrl(c.photoBack) });
+    // le impronte si ricalcolano dalle foto: non serve esportarle (pesano parecchio)
+    const { embedding, embVer, ...rest } = c;
+    out.push({ ...rest, photoFront: await toDataUrl(c.photoFront), photoBack: await toDataUrl(c.photoBack) });
   }
   const blob = new Blob([JSON.stringify({ version: 1, coins: out })], { type: 'application/json' });
   const a = document.createElement('a');
@@ -1087,6 +1250,7 @@ async function init() {
   });
 
   $('#search-add').addEventListener('click', addFromSearch);
+  $('#search-rotated').addEventListener('click', searchRotated);
   ['#search-photo', '#search-photo-cam'].forEach((sel) => $(sel).addEventListener('change', (e) => {
     const f = e.target.files[0];
     e.target.value = '';
@@ -1100,12 +1264,18 @@ async function init() {
   });
   $('#btn-fingerprints').addEventListener('click', async () => {
     const st = $('#info-status');
+    const pg = makeProgress(st, $('#info-progress'));
     try {
-      await loadModel();
-      const n = await ensureEmbeddings(st);
-      st.textContent = n ? `Fatto: ${n} impronte calcolate.` : 'Nessuna impronta mancante.';
+      const todo = coins.filter(needsEmb);
+      if (!todo.length) { st.textContent = 'Nessuna impronta mancante.'; return; }
+      const total = (modelLoaded ? 0 : MODEL_UNITS) + todo.length * REF_VIEWS.length;
+      pg.set('Preparo il calcolo…');
+      const base = await loadModelWithProgress(pg, total);
+      const n = await ensureEmbeddings(pg, base, total, todo);
+      pg.done();
+      st.textContent = `Fatto: ${n} ${n === 1 ? 'moneta analizzata' : 'monete analizzate'}.`;
       await reload();
-    } catch (err) { st.textContent = 'Errore: ' + err.message; }
+    } catch (err) { pg.done(); st.textContent = 'Errore: ' + err.message; }
   });
 
   await reload();
