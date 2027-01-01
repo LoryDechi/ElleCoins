@@ -31,6 +31,74 @@ const FLAG_CODES = {
 };
 const flagHtml = (country) => (FLAG_CODES[country] ? `<img class="flag" src="flags/${FLAG_CODES[country]}.png" alt="" width="18" height="12">` : '');
 
+/* ---------- Ricerca del paese anche con i nomi delle altre lingue ---------- */
+// Nomi come compaiono sulle monete (Slovensko, Suomi, Éire…) e in altre lingue comuni. Accenti e maiuscole non contano.
+const COUNTRY_ALIASES = {
+  'Andorra': ['Principat d\'Andorra'],
+  'Austria': ['Österreich', 'Oesterreich', 'Autriche', 'Republik Österreich'],
+  'Belgio': ['België', 'Belgique', 'Belgien', 'Belgium', 'Belgie'],
+  'Bulgaria': ['България', 'Bulgariya', 'Balgariya', 'Bulgarie', 'Bulgarien'],
+  'Cipro': ['Κύπρος', 'Kypros', 'Kıbrıs', 'Kibris', 'Cyprus', 'Chypre', 'Zypern', 'Chipre'],
+  'Croazia': ['Hrvatska', 'Croatia', 'Croatie', 'Kroatien', 'Croacia'],
+  'Estonia': ['Eesti', 'Estonie', 'Estland'],
+  'Finlandia': ['Suomi', 'Finland', 'Finlande', 'Finnland'],
+  'Francia': ['France', 'Frankreich', 'République française', 'Republique francaise'],
+  'Germania': ['Deutschland', 'Germany', 'Allemagne', 'Alemania', 'Bundesrepublik Deutschland'],
+  'Grecia': ['Ελλάδα', 'Ελλάς', 'Ellada', 'Hellas', 'Greece', 'Grèce', 'Griechenland'],
+  'Irlanda': ['Éire', 'Eire', 'Ireland', 'Irlande', 'Irland'],
+  'Italia': ['Italy', 'Italie', 'Italien', 'Repubblica Italiana'],
+  'Lettonia': ['Latvija', 'Latvia', 'Lettonie', 'Lettland'],
+  'Lituania': ['Lietuva', 'Lithuania', 'Lituanie', 'Litauen'],
+  'Lussemburgo': ['Lëtzebuerg', 'Luxembourg', 'Luxemburg', 'Luxemburgo'],
+  'Malta': ['Malte'],
+  'Monaco': ['Mónaco', 'Principauté de Monaco'],
+  'Paesi Bassi': ['Nederland', 'Nederlanden', 'Netherlands', 'Holland', 'Olanda', 'Pays-Bas', 'Niederlande', 'Países Bajos'],
+  'Portogallo': ['Portugal', 'República Portuguesa'],
+  'San Marino': ['Repubblica di San Marino'],
+  'Slovacchia': ['Slovensko', 'Slovakia', 'Slovaquie', 'Slowakei', 'Eslovaquia'],
+  'Slovenia': ['Slovenija', 'Slovénie', 'Slowenien', 'Eslovenia'],
+  'Spagna': ['España', 'Spain', 'Espagne', 'Spanien'],
+  'Città del Vaticano': ['Vaticano', 'Vaticana', 'Vatican', 'Vatikan', 'Stato della Città del Vaticano', 'Civitas Vaticana', 'Vatican City'],
+  'Comune UE': ['Unione europea', 'European Union', 'Europa', 'EU', 'UE', 'Euro'],
+};
+
+/** Minuscolo, senza accenti né punteggiatura: "Lëtzebuerg" e "letzebuerg" diventano uguali. */
+const normText = (s) => String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+  .replace(/ς/g, 'σ').replace(/ß/g, 'ss').replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+
+const COUNTRY_INDEX = COUNTRIES.map((name, i) => ({
+  name, i, keys: [name, ...(COUNTRY_ALIASES[name] || [])].map((raw) => ({ raw, n: normText(raw) })),
+}));
+
+/** Paesi che corrispondono a quanto scritto, dal più al meno pertinente. `via` è il nome alternativo che ha fatto scattare la corrispondenza. */
+function searchCountries(q) {
+  const n = normText(q);
+  if (!n) return COUNTRY_INDEX.map((c) => ({ name: c.name, via: '' }));
+  const out = [];
+  for (const c of COUNTRY_INDEX) {
+    let best = 0;
+    let via = '';
+    for (const k of c.keys) {
+      let s = 0;
+      if (k.n === n) s = 4;
+      else if (k.n.startsWith(n)) s = 3;
+      else if (k.n.split(' ').some((w) => w.startsWith(n))) s = 2;
+      else if (n.length >= 3 && k.n.includes(n)) s = 1;
+      if (s > best) { best = s; via = k.raw === c.name ? '' : k.raw; }
+    }
+    if (best) out.push({ name: c.name, via, score: best, i: c.i });
+  }
+  return out.sort((a, b) => b.score - a.score || a.i - b.i);
+}
+
+/** Il paese se quanto scritto coincide per intero con il suo nome (italiano o di un'altra lingua), altrimenti null. */
+function exactCountry(q) {
+  const n = normText(q);
+  if (!n) return null;
+  const hits = COUNTRY_INDEX.filter((c) => c.keys.some((k) => k.n === n));
+  return hits.length === 1 ? hits[0].name : null;
+}
+
 /** Miniatura Wikimedia a larghezza w (le originali pesano anche oltre 1 MB). */
 function thumbUrl(url, w) {
   let m = url.match(/^(https:\/\/(?:upload|thumb)\.wikimedia\.org\/.+\/thumb\/.+)\/\d+px-([^/]+)$/);
@@ -792,6 +860,7 @@ function openForm(coin) {
   $('#btn-save').disabled = false;
   setPreview($('#prev-front'), coin?.photoFront);
   syncEventField(false);
+  hideCountryPanel();
   formSnap = formState();
   dlg.showModal();
   autosize($('#notes'));
@@ -1186,17 +1255,78 @@ function setupTabs() {
   }));
 }
 
+/* ---------- Selettore del paese: pulsanti sotto il campo, non l'elenco sopra la tastiera ---------- */
+const countryPanel = () => $('#country-pick');
+function hideCountryPanel() { countryPanel().hidden = true; }
+
+function renderCountryPanel() {
+  const box = countryPanel();
+  const value = $('#country').value;
+  // con un paese già scelto si vedono tutti, con quello attuale evidenziato
+  const res = searchCountries(exactCountry(value) ? '' : value);
+  box.replaceChildren();
+  if (!res.length) {
+    const p = document.createElement('p');
+    p.className = 'muted small';
+    p.textContent = 'Nessun paese trovato. Prova con il nome in italiano o come è scritto sulla moneta.';
+    box.appendChild(p);
+  }
+  res.forEach(({ name, via }) => {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = `cchip${name === value ? ' on' : ''}`;
+    b.innerHTML = `${flagHtml(name)}<span>${esc(name)}</span>${via ? `<small>${esc(via)}</small>` : ''}`;
+    b.addEventListener('click', () => pickCountry(name));
+    box.appendChild(b);
+  });
+  box.hidden = false;
+}
+
+/** Sceglie il paese, aggiorna bandiera e catalogo, chiude l'elenco e la tastiera. */
+function pickCountry(name) {
+  const input = $('#country');
+  input.value = name;
+  input.dispatchEvent(new Event('input', { bubbles: true }));
+  hideCountryPanel();
+  input.blur();
+}
+
+function setupCountryField() {
+  const input = $('#country');
+  const field = $('.country-field');
+  // al tocco si mostrano tutti i paesi e il campo sale in alto, così l'elenco resta sopra la tastiera
+  input.addEventListener('focus', () => {
+    input.select();
+    renderCountryPanel();
+    setTimeout(() => field.scrollIntoView({ block: 'start', behavior: 'smooth' }), 250);
+  });
+  input.addEventListener('input', () => {
+    const exact = exactCountry(input.value);
+    if (exact) {
+      if (input.value !== exact) input.value = exact;   // "Slovensko" diventa "Slovacchia"
+      hideCountryPanel();
+    } else if (document.activeElement === input) {
+      renderCountryPanel();
+    }
+    input.setCustomValidity(exact || !input.value.trim() ? '' : 'Scegli un paese dall\'elenco');
+  });
+  input.addEventListener('keydown', (e) => {
+    if (e.key !== 'Enter') return;
+    e.preventDefault();
+    if (exactCountry(input.value)) { input.blur(); return; }
+    const first = searchCountries(input.value)[0];
+    if (first) pickCountry(first.name);
+  });
+  // toccare un pulsante non deve togliere il fuoco al campo: è ciò che faceva perdere i tocchi
+  countryPanel().addEventListener('mousedown', (e) => e.preventDefault());
+  field.addEventListener('focusout', () => setTimeout(() => {
+    if (!field.contains(document.activeElement)) hideCountryPanel();
+  }, 0));
+}
+
 async function init() {
   db = await openDb();
-  COUNTRIES.forEach((c) => $('#countries').appendChild(new Option(c)));
-  const countryInput = $('#country');
-  // seleziona il testo al tocco, così scrivendo si sostituisce e l'elenco mostra tutti i paesi filtrati
-  countryInput.addEventListener('focus', () => countryInput.select());
-  countryInput.addEventListener('input', () => {
-    const match = COUNTRIES.find((c) => c.toLowerCase() === countryInput.value.trim().toLowerCase());
-    if (match) countryInput.value = match;
-    countryInput.setCustomValidity(match || !countryInput.value ? '' : 'Scegli un paese dall\'elenco');
-  });
+  setupCountryField();
   fillSelect($('#denomination'), DENOMS);
   fillSelect($('#type'), TYPES);
   ['#country', '#denomination', '#year'].forEach((s) => $(s).addEventListener('input', renderSuggestions));

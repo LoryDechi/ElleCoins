@@ -530,6 +530,21 @@ dialog input[type="number"] { -moz-appearance: textfield; appearance: textfield;
 dialog input[type="number"]::-webkit-inner-spin-button,
 dialog input[type="number"]::-webkit-outer-spin-button { -webkit-appearance: none; appearance: none; margin: 0; display: none; }
 
+/* ---------- Selettore del paese ---------- */
+.country-pick { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+.country-pick p { margin: 4px 0; }
+.cchip {
+  display: inline-flex; align-items: center; gap: 7px; padding: 10px 14px; border-radius: 999px;
+  border: 1.5px solid #cdbf9d; background: rgba(255,255,255,.42); color: var(--paper-ink);
+  font: 600 .92rem var(--sans); cursor: pointer; text-align: left; touch-action: manipulation;
+  transition: transform .12s ease, background .15s ease;
+}
+.cchip:active { transform: scale(.95); }
+.cchip .flag { margin: 0; flex: none; }
+.cchip small { font-weight: 500; font-size: .74rem; color: var(--paper-mute); }
+.cchip.on { background: #14233a; border-color: #14233a; color: var(--cream); }
+.cchip.on small { color: #cbbf9a; }
+
 /* ---------- Bandiere e anteprime foto nel catalogo ---------- */
 .flag { width: 18px; height: auto; margin-right: 6px; border-radius: 2px; vertical-align: -2px; box-shadow: 0 0 0 1px rgba(0,0,0,.2); }
 .flag[hidden] { display: none; }

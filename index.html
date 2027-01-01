@@ -163,10 +163,12 @@
         <span class="hint">Foto del lato nazionale o commemorativo</span>
       </div>
 
-      <label>Paese <img id="country-flag" class="flag" alt="" hidden>
-        <input id="country" list="countries" type="text" required autocomplete="off" placeholder="Scrivi per cercare (es. Fin…)">
-        <datalist id="countries"></datalist>
-      </label>
+      <div class="country-field">
+        <label>Paese <img id="country-flag" class="flag" alt="" hidden>
+          <input id="country" type="text" required autocomplete="off" autocapitalize="words" autocorrect="off" spellcheck="false" enterkeyhint="done" placeholder="Cerca o scegli (anche Slovensko, Suomi…)">
+        </label>
+        <div id="country-pick" class="country-pick" hidden></div>
+      </div>
       <div class="row">
         <label>Taglio
           <select id="denomination" required></select>
